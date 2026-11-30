@@ -924,12 +924,6 @@ sub try_run
 	}
 }
 
-sub try_run_multi
-{
-	my ($selected_app, $exe, @paths) = @_;
-	try_run_apps(0, [[$selected_app, $exe]], @paths);
-}
-
 sub try_run_apps
 {
 	# start all the applications in parallel, each of them with each of the paths;
@@ -1120,9 +1114,9 @@ sub existing_mimeapps_files {
 
 sub btnclk_edit
 {
+	# this window stays open, like for the Edit item of the context menu
 	my (@files) = existing_mimeapps_files();
-	try_run_multi(undef, $MIMEOPEN_COMMAND, @files);
-	main_quit();
+	try_run_apps(1, [[undef, $MIMEOPEN_COMMAND]], @files);
 }
 
 sub main_quit
