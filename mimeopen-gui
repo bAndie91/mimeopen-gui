@@ -143,6 +143,38 @@ if(scalar @Files > 1)
 		print $fh @kept;
 		close $fh or Carp::croak("Could not write file: $file");
 	};
+	
+	# The library takes a file name for a desktop file ID, and lists a desktop file of each applications directory:
+	# a file in a subdirectory (kde4-foo.desktop) is not found, and an overridden file is listed as well as its override.
+	# Desktop entries are identified by their desktop file ID, see desktop_file_id().
+	*File::MimeInfo::Applications::_find_file = sub {
+		# the application of the first desktop file ID which has a file
+		for my $id (@_)
+		{
+			my $app = find_desktop_entry($id);
+			return $app if defined $app;
+		}
+		return undef;
+	};
+	
+	*File::MimeInfo::Applications::_others = sub {
+		# the applications which the mimeinfo.cache files list for the MIME type. A desktop file ID is the one of the file of
+		# the first applications directory which has such a file: the file of a less precedent directory is shadowed,
+		# and gets no word in it, whatever its own cache says (the file which shadows it may not claim the MIME type at all).
+		my $mimetype = shift;
+		my @apps;
+		for my $dir (applications_dirs())
+		{
+			my $cache = File::Spec->catfile($dir, 'mimeinfo.cache');
+			next unless -f $cache and -r _;
+			for my $id (File::MimeInfo::Applications::_read_list($mimetype, $cache))
+			{
+				my $app = find_desktop_entry($id);
+				push @apps, $app if defined $app and index(File::Spec->canonpath($app->{'file'}), $dir) == 0;
+			}
+		}
+		return @apps;
+	};
 }
 
 %mime_types = ();
@@ -533,11 +565,63 @@ sub app_at
 	return $app_n >= 0 ? $apps[$app_n] : undef;
 }
 
+sub applications_dirs
+{
+	# the applications directories which exist, the most precedent first ($XDG_DATA_HOME, then $XDG_DATA_DIRS),
+	# each with a slash at the end
+	if(not @Applications_Dirs)
+	{
+		my %seen;
+		@Applications_Dirs = grep {!$seen{$_}++} map {File::Spec->canonpath($_) . '/'} File::BaseDir::data_dirs('applications');
+	}
+	return @Applications_Dirs;
+}
+
+sub find_desktop_file
+{
+	# the file of a desktop file ID in an applications directory: a dash of the ID may stand for the slash of a subdirectory
+	my ($dir, $id) = @_;
+	my $file = File::Spec->catfile($dir, $id);
+	return $file if -f $file;
+	while($id =~ /-/g)
+	{
+		my ($subdir, $rest) = (substr($id, 0, pos($id) - 1), substr($id, pos($id)));
+		next if not length $subdir or not length $rest or not -d File::Spec->catdir($dir, $subdir);
+		my $found = find_desktop_file(File::Spec->catdir($dir, $subdir), $rest);
+		return $found if defined $found;
+	}
+	return undef;
+}
+
 sub find_desktop_entry
 {
-	my ($desktop_file_name) = @_;
-	my $file = File::BaseDir::data_files('applications', $desktop_file_name);
-	return $file ? File::DesktopEntry->new($file) : undef;
+	# the application of a desktop file ID, as mimeapps.list names it: the first directory which has it shadows the others
+	my ($desktop_file_id) = @_;
+	for my $dir (applications_dirs())
+	{
+		my $file = find_desktop_file($dir, $desktop_file_id);
+		return File::DesktopEntry->new($file) if defined $file;
+	}
+	return undef;
+}
+
+sub desktop_file_id
+{
+	# the desktop file ID of an application, which names it in the mimeapps.list and mimeinfo.cache files: the path of its
+	# file under the applications directory, with the slashes turned into dashes (kde4/foo.desktop is kde4-foo.desktop).
+	# The ID, not the file name, not the Exec line, is what an application is identified by: the same ID in more
+	# directories is the one application, which the first directory has the file of (the others are shadowed, see find_desktop_entry()).
+	my ($app) = @_;
+	return $app->{'desktop_file_id'} if defined $app->{'desktop_file_id'};
+	my $file = File::Spec->canonpath($app->{'file'});
+	my $id = basename($file);
+	for my $dir (applications_dirs())
+	{
+		next if index($file, $dir) != 0;
+		($id = substr($file, length $dir)) =~ s{/+}{-}g;
+		last;
+	}
+	return $app->{'desktop_file_id'} = $id;
 }
 
 sub app_property
@@ -698,7 +782,7 @@ sub save_user_default_apps
 	# save the ticked applications in the order of the rows, top is the most preferred
 	my $file = user_mimeapps_file();
 	my @existing = names_in_file($file, @default_mime_keys);
-	my %known = map {(basename($_->{'file'}) => 1)} @apps;
+	my %known = map {(desktop_file_id($_) => 1)} @apps;
 	my %seen;
 	my @ticked = ();
 	for my $slist_index (0 .. $#{$slist->{'data'}})
@@ -706,7 +790,7 @@ sub save_user_default_apps
 		next if not $slist->{'data'}->[$slist_index]->[$slist_default_app_checkbox_colum_index];
 		my $app = app_at($slist_index);
 		next if not defined $app;
-		my $name = basename($app->{'file'});
+		my $name = desktop_file_id($app);
 		push @ticked, $name if not $seen{$name}++;
 	}
 	
@@ -738,7 +822,7 @@ sub save_system_default_app
 {
 	my ($slist_index, $ticked) = @_;
 	my $app = app_at($slist_index);
-	my $name = basename($app->{'file'});
+	my $name = desktop_file_id($app);
 	if($ticked)
 	{
 		my $file = layer_target('system');
@@ -750,7 +834,7 @@ sub save_system_default_app
 		for my $i (0 .. $#{$slist->{'data'}})
 		{
 			my $row_app = app_at($i);
-			$row_of{basename($row_app->{'file'})} = $i if defined $row_app;
+			$row_of{desktop_file_id($row_app)} = $i if defined $row_app;
 		}
 		my $position = scalar @names;
 		for my $i (0 .. $#names)
@@ -783,7 +867,7 @@ sub checkbox_editable
 	# to tick it, there is a file to write it in
 	return defined layer_target($which) ? 1 : 0 if not $is_ticked;
 	# to untick it, it is to be removed from all the files which set it
-	my $name = basename($apps[$app_n]->{'file'});
+	my $name = desktop_file_id($apps[$app_n]);
 	my @files = @{$Default_Files{$which}->{$name} || []};
 	return (@files and not grep {!path_writable($_)} @files) ? 1 : 0;
 }
@@ -811,7 +895,7 @@ sub checkbox_tooltip_text
 	my ($which, $app_n, $is_ticked) = @_;
 	my $app = $apps[$app_n];
 	return undef if not defined $app or not defined $default_mime_type;
-	my $name = basename($app->{'file'});
+	my $name = desktop_file_id($app);
 	my $settings = $which eq 'system' ? 'system settings' : 'user settings';
 	my $text;
 	if($is_ticked)
@@ -1274,7 +1358,7 @@ sub set_list_app_items
 		}
 		
 		$select_index_by_default = $index if not defined $select_index_by_default and $app->{'is_default_app'};
-		my $desktop_file_name = basename($app->{'file'});
+		my $desktop_file_name = desktop_file_id($app);
 		my $user_default = (defined $default_mime_type and $Default_Files{'user'}->{$desktop_file_name}) ? TRUE : FALSE;
 		my $system_default = (defined $default_mime_type and $Default_Files{'system'}->{$desktop_file_name}) ? TRUE : FALSE;
 		push @$slist_data, [$pxb,
@@ -1332,7 +1416,7 @@ sub collect_apps
 		map {$_->{'is_default_app'} = 1 if defined $_} @default_apps;
 		push @all_default_apps, @default_apps;
 		
-		map {$App_Mime_Types{$_->get('Exec')}{$mime_type} = 1 if defined $_} @canonical_apps, @default_apps, @default_nonaliased_apps, @other_nonaliased_apps;
+		map {$App_Mime_Types{desktop_file_id($_)}{$mime_type} = 1 if defined $_} @canonical_apps, @default_apps, @default_nonaliased_apps, @other_nonaliased_apps;
 	}
 	
 	%FilterApps_Seen = ();
@@ -1393,18 +1477,19 @@ sub filter_apps
 {
 	my $a = $_;
 	return 0 if !defined $a;
-	my $x = $a->get('Exec');
+	# a user can delete a desktop file of the system by a file of the same ID with Hidden=true, which shadows it
+	return 0 if lc($a->get('Hidden') // '') eq 'true';
+	my $id = desktop_file_id($a);
 	# keep only apps which can open all the files (intersection, not union),
 	# considering the checked MIME types only: a file without any of them does not matter
 	for my $filepath (@Files)
 	{
 		my @file_mime_types = grep {$Mime_Type_Active{$_}} keys %{$file_mime_types{$filepath} || {}};
 		next if not @file_mime_types;
-		return 0 if not grep {$App_Mime_Types{$x}{$_}} @file_mime_types;
+		return 0 if not grep {$App_Mime_Types{$id}{$_}} @file_mime_types;
 	}
-	my $seen = $FilterApps_Seen{$x};
-	$FilterApps_Seen{$x} = 1;
-	return !$seen;
+	# an application is listed once, by its desktop file ID: the lists of the applications have it more than once
+	return !$FilterApps_Seen{$id}++;
 }
 
 
