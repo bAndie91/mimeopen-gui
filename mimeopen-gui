@@ -32,6 +32,15 @@ $main_window_title = "Select application to open with...";
 # the gutter of the rearranged rows which are not saved yet: width of its column and of its bar
 $gutter_width = 7;
 $gutter_bar_width = 3;
+# the size of the icons in the list of the MIME types, which has hundreds of rows
+$mime_icon_size = 16;
+# the background of a label which does something when it is clicked (see LabelRow::make_active()), while the pointer is over it
+$active_label_color = '#fff59d';
+# the name of the way to the applications of a MIME type: the buttons and menu items of the list of the MIME types, and of the
+# MIME type labels of the file opener, which open the MIME type in the --mime mode
+$associated_applications_text = "Applications…";
+# what the second Open button, and the menu item which does the same for one row, say of the window
+$stays_open_text = "This window stays open";
 # An entry of an applications directory (a desktop file or a directory) which is modified more than this many seconds after
 # its mimeinfo.cache was written makes the cache stale. The slack covers the write of the cache itself (the directory is changed
 # when the file is put in place) and the coarse timestamps of some file systems (2 seconds of FAT, 2 seconds which Windows adds).
@@ -45,15 +54,25 @@ mkdir $xdg->config_home if ! -d $xdg->config_home;
 $Config = new Config::Backend::INI($xdg->config_home . '/ui.ini');
 $win_w = $Config->get('window.width') || 300;
 $win_h = $Config->get('window.height') || 300;
-$usagetext = "Usage: $0 [<File(s)> | <URI>]\n       $0 --mime <MIME type>\n";
+$usagetext = "Usage: $0 [<File(s)> | <URI>]\n       $0 --mime <MIME type>\n       $0 --list-mime-types [--filter <regexp>]\n";
 
 
 @Files = map { decode('utf8', $_); } @ARGV;
-GetOptionsFromArray(\@Files, 'mime=s' => \$opt_mime) or die $usagetext;
+GetOptionsFromArray(\@Files, 'mime=s' => \$opt_mime, 'list-mime-types' => \$opt_list_mime_types, 'filter=s' => \$opt_filter) or die $usagetext;
 
 # With --mime, no file is opened: the associations of the MIME type are managed, and saved on demand only
 $mime_mode = defined $opt_mime ? 1 : 0;
-if($mime_mode)
+# With --list-mime-types, no file is opened either, and no MIME type is given: the registered MIME types are listed to choose from
+$list_mode = $opt_list_mime_types ? 1 : 0;
+# the files (or the URI) given are opened with an application; this is what the other modes do not do
+$file_mode = ($mime_mode or $list_mode) ? 0 : 1;
+# there is a filter to prefill in the list of the MIME types only
+die $usagetext if defined $opt_filter and not $list_mode;
+if($list_mode)
+{
+	die $usagetext if @Files or $mime_mode;
+}
+elsif($mime_mode)
 {
 	die $usagetext if @Files or $opt_mime !~ m{^[^/\s]+/[^/\s]+$};
 }
@@ -209,7 +228,11 @@ if(scalar @Files > 1)
 %mime_types = ();
 %file_mime_types = ();
 
-if($mime_mode)
+if($list_mode)
+{
+	# the MIME types are listed, none is known beforehand
+}
+elsif($mime_mode)
 {
 	$mime_types{$opt_mime} = 1;
 }
@@ -279,7 +302,14 @@ else
 %Mime_Type_Button = ();
 
 
-collect_apps();
+if($list_mode)
+{
+	load_mime_database();
+}
+else
+{
+	collect_apps();
+}
 
 
 
@@ -313,12 +343,27 @@ $cntr3a = new Gtk2::HBox();
 $basename_row = LabelRow->new();
 $mime_type_row = LabelRow->new();
 $canon_mime_type_row = LabelRow->new();
+$description_row = LabelRow->new();
 $directory_row = LabelRow->new();
 $scrwin = new Gtk2::ScrolledWindow();
 $slist = new Gtk2::SimpleList('icon'=>'pixbuf', 'label'=>'markup', 'is_default'=>'bool', 'is_default_system'=>'bool', 'app_index'=>'hidden');
 $slist_default_app_checkbox_colum_index = 2;
 $slist_system_default_app_checkbox_colum_index = 3;
 $slist_app_index_colum_index = 4;
+# the list of the MIME types: the media types are the parents of their subtypes. The label is Pango markup; the full MIME type
+# (of a row of a MIME type) and the media type (of a row of a media type) are saved in a column of their own
+$mime_tree_icon_colum_index = 0;
+$mime_tree_label_colum_index = 1;
+$mime_tree_type_colum_index = 2;
+$mime_tree_media_colum_index = 3;
+if($list_mode)
+{
+	$mime_tree_store = Gtk2::TreeStore->new('Gtk2::Gdk::Pixbuf', 'Glib::String', 'Glib::String', 'Glib::String');
+	$mime_tree = Gtk2::TreeView->new($mime_tree_store);
+	$filter_row = new Gtk2::HBox();
+	$filter_label = Gtk2::Label->new_with_mnemonic('_Filter (regexp):');
+	$filter_entry = new Gtk2::Entry();
+}
 $input_cmd = new Gtk2::Entry();
 $input_cmd_autocompletion = new Gtk2::EntryCompletion();
 if($mime_mode)
@@ -329,11 +374,14 @@ if($mime_mode)
 }
 else
 {
-	$btn_open = Gtk2::Button->new_from_stock('gtk-open');
-	$btn_open_keep = Gtk2::Button->new_from_stock('gtk-open');
+	# the buttons which start the applications; in the list of the MIME types, they open the applications associated with the selected
+	# types: the icon of the stock button is the one of the menu item which does the same, its label is set later
+	$btn_open_stock = $list_mode ? 'gtk-properties' : 'gtk-open';
+	$btn_open = Gtk2::Button->new_from_stock($btn_open_stock);
+	$btn_open_keep = Gtk2::Button->new_from_stock($btn_open_stock);
 }
 $btn_cncl = Gtk2::Button->new_from_stock('gtk-cancel');
-$btn_edit = Gtk2::Button->new_from_stock('gtk-edit');
+$btn_edit = Gtk2::Button->new_from_stock('gtk-edit') if not $list_mode;
 
 
 ## Pack Widgets
@@ -343,21 +391,30 @@ $cntr0h->pack_start($cntr1, TRUE, TRUE, 4);
 $cntr1->pack_start($basename_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($mime_type_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($canon_mime_type_row->container, FALSE, TRUE, 0);
+$cntr1->pack_start($description_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($directory_row->container, FALSE, TRUE, 0);
+if($list_mode)
+{
+	$filter_row->pack_start($filter_label, FALSE, TRUE, 4);
+	$filter_row->pack_start($filter_entry, TRUE, TRUE, 0);
+	$cntr1->pack_start($filter_row, FALSE, TRUE, 0);
+}
 $cntr1->pack_start($scrwin, TRUE, TRUE, 0);
 # the command line is for starting a custom application, which a MIME type has no use of
-$cntr1->pack_start($input_cmd, FALSE, TRUE, 0) if not $mime_mode;
+$cntr1->pack_start($input_cmd, FALSE, TRUE, 0) if $file_mode;
 #$cntr1->pack_start($cntr2, FALSE, TRUE, 0);
 $cntr1->pack_start($cntr3, FALSE, TRUE, 0);
-$scrwin->add($slist);
+$scrwin->add($list_mode ? $mime_tree : $slist);
 $cntr3->pack_start($cntr3a, TRUE, TRUE, 0);
 $cntr3a->pack_start($_, TRUE, FALSE, 0) for ($mime_mode ? ($btn_save_close, $btn_save, $btn_revert) : ($btn_open, $btn_open_keep));
 $cntr3a->pack_start($btn_cncl, TRUE, FALSE, 0);
-$cntr3->pack_start($btn_edit, FALSE, FALSE, 0);
+# it opens the mimeapps.list files, which is no use in the list of the MIME types
+$cntr3->pack_start($btn_edit, FALSE, FALSE, 0) if not $list_mode;
 
 
 ## Setup Widgets
-$main_window_title = "Applications of $opt_mime" if $mime_mode;
+$main_window_title = "Applications for $opt_mime" if $mime_mode;
+$main_window_title = "Select MIME type..." if $list_mode;
 $window->set_title($main_window_title);
 $window->set_default_size($win_w, $win_h);
 $window->move(($Screen->get_width()-$win_w)/2, ($Screen->get_height()-$win_h)/2);
@@ -368,9 +425,9 @@ $window->signal_connect('configure-event' => \&main_window_configure);
 add_key_binding($window, 'Escape', \&main_quit);
 add_key_binding($window, 'Return', $mime_mode ? \&btnclk_save_close : \&btnclk_open);
 add_key_binding($window, 'KP_Enter', $mime_mode ? \&btnclk_save_close : \&btnclk_open);
-$window->set_focus($slist);
+$window->set_focus($list_mode ? $filter_entry : $slist);
 
-if(not $mime_mode)
+if($file_mode)
 {
 	$input_cmd->set_completion($input_cmd_autocompletion);
 	$input_cmd->signal_connect('changed', \&custom_cmd_changed);
@@ -381,15 +438,20 @@ if(defined $uri)
 	$basename_row->intro_text("URL:");
 	$basename_row->label_markup(pango_bold($uri));
 }
-elsif(not $mime_mode)
+elsif($file_mode)
 {
-	my %dirs = map {dirname($_)=>1} grep {/^\// and ! -d} @Files;
-	if(scalar keys %dirs == 1)
+	# the directory is told when all the given files and directories are in the same one (a file or a directory is no different here);
+	# a path without a directory to tell of (a relative one, or the root) leaves it unknown
+	my %dirs = map {((m{^/} and dirname($_) ne $_) ? dirname($_) : '') => 1} @Files;
+	if(scalar keys %dirs == 1 and not exists $dirs{''})
 	{
 		$directory_row->intro_text("Directory:");
 		my ($dir) = keys %dirs;
+		my $full_dir = $dir;
 		$dir =~ s/^$ENV{HOME}\//~\//;
 		$directory_row->label_markup(pango_bold($dir));
+		# it is opened as a file is: with the application chooser, in a window of its own
+		$directory_row->make_active(sub { try_run_apps(1, [[undef, $MIMEOPEN_COMMAND]], $full_dir); }, '_Open', 'gtk-open');
 	}
 	$basename_row->intro_text(sprintf "File%s:", scalar(@Files) > 1 ? 's' : '');
 	my $label_markup = join "\n", map { (scalar(@Files) > 1 ? "• " : "") . pango_bold(basename($_)); } @Files;
@@ -398,15 +460,33 @@ elsif(not $mime_mode)
 	$basename_row->label->set_tooltip_text($tooltip);
 }
 
-if(scalar @mime_types == 1)
+if($list_mode)
+{
+	# the MIME types are the rows of the list
+}
+elsif(scalar @mime_types == 1)
 {
 	$mime_type_row->intro_text("MIME type:");
 	$mime_type_row->label_markup(pango_italic($mime_types[0]));
+	# the applications of a MIME type are managed in a window of its own (--mime), unless this is the window of it
+	$mime_type_row->make_active(sub { open_mime_types(1, $mime_types[0]); }, "_$associated_applications_text", 'gtk-properties') if $file_mode;
 	my $canon_mime_type = mimetype_canon $mime_types[0];
 	if($mime_types[0] ne $canon_mime_type)
 	{
 		$canon_mime_type_row->intro_text("Canonical MIME type:");
 		$canon_mime_type_row->label_markup(pango_italic($canon_mime_type));
+		$canon_mime_type_row->make_active(sub { open_mime_types(1, $canon_mime_type); }, "_$associated_applications_text", 'gtk-properties') if $file_mode;
+	}
+	if($mime_mode)
+	{
+		# what the MIME type is, for the one which this window is of (an alias has no description of its own: its canonical type has)
+		my $description = mime_type_description($mime_types[0]);
+		$description = mime_type_description($canon_mime_type) if not defined $description;
+		if(defined $description)
+		{
+			$description_row->intro_text("Description:");
+			$description_row->label_text($description);
+		}
 	}
 }
 else
@@ -427,99 +507,131 @@ else
 		$button->set_active(TRUE);
 		$button->signal_connect('toggled' => \&mime_type_toggled, $mime_type);
 		$Mime_Type_Button{$mime_type} = $button;
+		make_mime_type_button_active($button, $label, $markup, $mime_type) if $file_mode;
 		$mime_type_box->pack_start($button, FALSE, FALSE, 0);
 	}
 	$mime_type_row->set_content($mime_type_box);
 }
 
 $scrwin->set_policy('never', 'automatic');
-$slist->set_headers_visible(FALSE);
-$slist->set_rules_hint(TRUE);
+if($list_mode)
 {
-	# no horizontal scrolling: the label column takes whatever width is left by the other columns,
-	# and its long lines (eg. Exec) are ellipsized, so the checkboxes on the right are always visible.
-	# The window can still be resized wider to see more of the text.
-	# A fixed-size but expanding column does not make the list request the width of its longest line.
-	my $label_column = $slist->get_column(1);
-	my ($label_renderer) = $label_column->get_cell_renderers;
-	$label_renderer->set(ellipsize => 'end');
-	$label_column->set_sizing('fixed');
-	$label_column->set_fixed_width(120);
-	$label_column->set_expand(TRUE);
-}
-$slist->get_selection->set_mode('multiple');
-if($mime_mode)
-{
-	# there is no file to open in the mode of managing a MIME type: the application is started alone
-	$slist->signal_connect('row-activated', \&dblclk_list_run);
+	setup_mime_tree();
 }
 else
 {
-	$slist->get_selection->signal_connect('changed', \&click_list);
-	$slist->signal_connect('row-activated', \&dblclk_list);
-}
-$slist->signal_connect('button-press-event', \&list_button_press);
-set_list_app_items($slist, @apps);
-# a drag-and-drop move is an insertion of the new row, then a deletion of the old one
-$slist->get_model->signal_connect('row-deleted', \&list_rows_reordered);
-
-$checkbox_column = $slist->get_column($slist_default_app_checkbox_colum_index);
-$system_checkbox_column = $slist->get_column($slist_system_default_app_checkbox_colum_index);
-for my $checkbox_set ([$checkbox_column, 'user'], [$system_checkbox_column, 'system'])
-{
-	my ($column, $which) = @$checkbox_set;
-	my ($renderer) = $column->get_cell_renderers;
-	$renderer->signal_connect('toggled', \&toggle_default_app_checkbox, $which);
-	$column->set_cell_data_func($renderer, make_checkbox_cell_data_func($which));
+	$slist->set_headers_visible(FALSE);
+	$slist->set_rules_hint(TRUE);
+	{
+		# no horizontal scrolling: the label column takes whatever width is left by the other columns,
+		# and its long lines (eg. Exec) are ellipsized, so the checkboxes on the right are always visible.
+		# The window can still be resized wider to see more of the text.
+		# A fixed-size but expanding column does not make the list request the width of its longest line.
+		my $label_column = $slist->get_column(1);
+		my ($label_renderer) = $label_column->get_cell_renderers;
+		$label_renderer->set(ellipsize => 'end');
+		$label_column->set_sizing('fixed');
+		$label_column->set_fixed_width(120);
+		$label_column->set_expand(TRUE);
+	}
+	$slist->get_selection->set_mode('multiple');
 	if($mime_mode)
 	{
-		# the width of one character is kept for the asterisk of a changed checkbox, so the column does not change its width
-		my $mark_renderer = Gtk2::CellRendererText->new;
-		$mark_renderer->set('width-chars' => 1);
-		$column->pack_start($mark_renderer, FALSE);
-		$column->set_cell_data_func($mark_renderer, make_checkbox_mark_data_func($which));
+		# there is no file to open in the mode of managing a MIME type: the application is started alone
+		$slist->signal_connect('row-activated', \&dblclk_list_run);
 	}
+	else
+	{
+		$slist->get_selection->signal_connect('changed', \&click_list);
+		$slist->signal_connect('row-activated', \&dblclk_list);
+	}
+	$slist->signal_connect('button-press-event', \&list_button_press);
+	set_list_app_items($slist, @apps);
+	# a drag-and-drop move is an insertion of the new row, then a deletion of the old one
+	$slist->get_model->signal_connect('row-deleted', \&list_rows_reordered);
+
+	$checkbox_column = $slist->get_column($slist_default_app_checkbox_colum_index);
+	$system_checkbox_column = $slist->get_column($slist_system_default_app_checkbox_colum_index);
+	for my $checkbox_set ([$checkbox_column, 'user'], [$system_checkbox_column, 'system'])
+	{
+		my ($column, $which) = @$checkbox_set;
+		my ($renderer) = $column->get_cell_renderers;
+		$renderer->signal_connect('toggled', \&toggle_default_app_checkbox, $which);
+		$column->set_cell_data_func($renderer, make_checkbox_cell_data_func($which));
+		if($mime_mode)
+		{
+			# the width of one character is kept for the asterisk of a changed checkbox, so the column does not change its width
+			my $mark_renderer = Gtk2::CellRendererText->new;
+			$mark_renderer->set('width-chars' => 1);
+			$column->pack_start($mark_renderer, FALSE);
+			$column->set_cell_data_func($mark_renderer, make_checkbox_mark_data_func($which));
+		}
+	}
+	if($mime_mode)
+	{
+		# a gutter at the left of the rows which are rearranged and not saved yet: a column of its own,
+		# the bar itself is drawn over it after the list has drawn the rows (which gives it the exact height of a row)
+		$gutter_column = Gtk2::TreeViewColumn->new;
+		$gutter_column->pack_start(Gtk2::CellRendererText->new, FALSE);
+		$gutter_column->set_sizing('fixed');
+		$gutter_column->set_fixed_width($gutter_width);
+		$slist->insert_column($gutter_column, 0);
+		$slist->signal_connect_after('expose-event' => \&list_draw_gutter);
+	}
+	# the columns are visible for a single (checked) MIME type only
+	apply_list_mode();
+	$slist->set_property('has-tooltip', TRUE);
+	$slist->signal_connect('query-tooltip', \&list_tooltip);
 }
-if($mime_mode)
-{
-	# a gutter at the left of the rows which are rearranged and not saved yet: a column of its own,
-	# the bar itself is drawn over it after the list has drawn the rows (which gives it the exact height of a row)
-	$gutter_column = Gtk2::TreeViewColumn->new;
-	$gutter_column->pack_start(Gtk2::CellRendererText->new, FALSE);
-	$gutter_column->set_sizing('fixed');
-	$gutter_column->set_fixed_width($gutter_width);
-	$slist->insert_column($gutter_column, 0);
-	$slist->signal_connect_after('expose-event' => \&list_draw_gutter);
-}
-# the columns are visible for a single (checked) MIME type only
-apply_list_mode();
-$slist->set_property('has-tooltip', TRUE);
-$slist->signal_connect('query-tooltip', \&list_tooltip);
 
 
-# context menu of an application row
+# context menu of an application row (or of a MIME type row)
 $app_menu = Gtk2::Menu->new;
 if(not $mime_mode)
 {
-	# the same as the second Open button, for this application only
-	$app_menu_open = Gtk2::ImageMenuItem->new_with_mnemonic('_Open with this app');
-	$app_menu_open->set_image(Gtk2::Image->new_from_stock('gtk-open', 'menu'));
-	$app_menu_open->set_tooltip_text("application chooser stays open");
-	$app_menu_open->signal_connect('activate' => \&open_menu_app);
+	# the same as the second Open button, for this application (MIME type) only
+	$app_menu_open = Gtk2::ImageMenuItem->new_with_mnemonic($list_mode ? "_$associated_applications_text" : '_Open with this app');
+	$app_menu_open->set_image(Gtk2::Image->new_from_stock($list_mode ? 'gtk-properties' : 'gtk-open', 'menu'));
+	$app_menu_open->set_tooltip_text($stays_open_text);
+	$app_menu_open->signal_connect('activate' => $list_mode ? \&open_menu_mime_type : \&open_menu_app);
 	$app_menu->append($app_menu_open);
 }
-$app_menu_run = Gtk2::ImageMenuItem->new_with_mnemonic('_Start empty');
-$app_menu_run->set_image(Gtk2::Image->new_from_stock('gtk-execute', 'menu'));
-$app_menu_run->set_tooltip_text("Start the application without any file or URL");
-$app_menu_run->signal_connect('activate' => \&run_menu_app_without_file);
-$app_menu->append($app_menu_run);
-$app_menu_edit = Gtk2::ImageMenuItem->new_from_stock('gtk-edit', undef);
-$app_menu_edit->signal_connect('activate' => \&edit_app_desktop_file);
+if(not $list_mode)
+{
+	$app_menu_run = Gtk2::ImageMenuItem->new_with_mnemonic('_Start empty');
+	$app_menu_run->set_image(Gtk2::Image->new_from_stock('gtk-execute', 'menu'));
+	$app_menu_run->set_tooltip_text("Start the application without any file or URL");
+	$app_menu_run->signal_connect('activate' => \&run_menu_app_without_file);
+	$app_menu->append($app_menu_run);
+}
+if($list_mode)
+{
+	# the label tells the number of the files when the menu is popped up
+	$app_menu_edit = Gtk2::ImageMenuItem->new_with_mnemonic('_Edit MIME definition');
+	$app_menu_edit->set_image(Gtk2::Image->new_from_stock('gtk-edit', 'menu'));
+}
+else
+{
+	$app_menu_edit = Gtk2::ImageMenuItem->new_from_stock('gtk-edit', undef);
+}
+$app_menu_edit->signal_connect('activate' => $list_mode ? \&edit_mime_type_files : \&edit_app_desktop_file);
 $app_menu->append($app_menu_edit);
 $app_menu->show_all;
+# context menu of the checkbox of a MIME type (above the list of the applications): the item which the label of a single MIME type has
+$mime_type_menu = Gtk2::Menu->new;
+$mime_type_menu_edit = Gtk2::ImageMenuItem->new_with_mnemonic("_$associated_applications_text");
+$mime_type_menu_edit->set_image(Gtk2::Image->new_from_stock('gtk-properties', 'menu'));
+$mime_type_menu_edit->signal_connect('activate' => sub { open_mime_types(1, $mime_type_menu_type) if defined $mime_type_menu_type; });
+$mime_type_menu->append($mime_type_menu_edit);
+$mime_type_menu->show_all;
+# the MIME type which the menu was popped up for
+$mime_type_menu_type = undef;
 # the application (and its .desktop file) which the menu was popped up for
 $app_menu_app = undef;
 $app_menu_file = undef;
+# the MIME type which the menu was popped up for, and the files which define it
+$app_menu_mime_type = undef;
+@app_menu_files = ();
 
 if($mime_mode)
 {
@@ -535,22 +647,35 @@ if($mime_mode)
 else
 {
 	$btn_open->signal_connect('clicked' => \&btnclk_open);
+	set_stock_button_label($btn_open, $associated_applications_text) if $list_mode;
 	{
 		# same label as the Open button has, with a subtitle
-		my $stock = Gtk2::Stock->lookup('gtk-open');
-		my $open_text = defined $stock ? $stock->{'label'} : '_Open';
-		$open_text =~ s/_//g;
+		my $open_text = $associated_applications_text;
+		if(not $list_mode)
+		{
+			my $stock = Gtk2::Stock->lookup($btn_open_stock);
+			$open_text = defined $stock ? $stock->{'label'} : '_Open';
+			$open_text =~ s/_//g;
+		}
 		set_stock_button_markup($btn_open_keep,
-			Glib::Markup::escape_text($open_text).$LF.'<small>'.Glib::Markup::escape_text("application chooser stays open").'</small>');
+			Glib::Markup::escape_text($open_text).$LF.'<small>'.Glib::Markup::escape_text($stays_open_text).'</small>');
+	}
+	if($list_mode)
+	{
+		$btn_open->set_tooltip_text("Manage the applications associated with the selected MIME types, a window for each of them");
+		$btn_open_keep->set_tooltip_text("Manage the applications associated with the selected MIME types, a window for each of them");
 	}
 	$btn_open_keep->signal_connect('clicked' => \&btnclk_open_keep);
 }
 $btn_cncl->signal_connect('clicked' => \&main_quit);
-set_stock_button_label($btn_edit, '');
-$btn_edit->set_tooltip_text("Open MIME Applications config file(s)");
-$btn_edit->signal_connect('clicked' => \&btnclk_edit);
+if(not $list_mode)
+{
+	set_stock_button_label($btn_edit, '');
+	$btn_edit->set_tooltip_text("Open MIME Applications config file(s)");
+	$btn_edit->signal_connect('clicked' => \&btnclk_edit);
+}
 
-if(not $mime_mode)
+if($file_mode)
 {
 	# fill input_cmd_autocompletion
 	my $store = Gtk2::ListStore->new(Glib::String::);
@@ -589,6 +714,8 @@ $window->show_all();
 if($basename_row->label->get_text eq '') { $basename_row->container->hide; }
 if($directory_row->label->get_text eq '') { $directory_row->container->hide; }
 if($canon_mime_type_row->label->get_text eq '') { $canon_mime_type_row->container->hide; }
+if($description_row->label->get_text eq '') { $description_row->container->hide; }
+if($list_mode) { $mime_type_row->container->hide; }
 Gtk2->main();
 exit($EXIT_STATUS);
 
@@ -1408,7 +1535,8 @@ sub toggle_default_app_checkbox
 
 sub try_run
 {
-	my ($selected_app, $exe, $filepath) = @_;
+	# an application (or an executable, with the arguments @exe_args which come before the file) started with a file, or without any
+	my ($selected_app, $exe, $filepath, @exe_args) = @_;
 	my $pid = fork;
 
 	if(not defined $pid)
@@ -1430,7 +1558,7 @@ sub try_run
 			}
 			$selected_app->exec(@args);
 		} else {
-			exec($exe, @args);
+			exec($exe, @exe_args, @args);
 		}
 		exit 127;
 	}
@@ -1448,15 +1576,15 @@ sub try_run
 sub try_run_apps
 {
 	# start all the applications in parallel, each of them with each of the paths (an undef path is no file at all);
-	# $runs is a list of [$selected_app, $exe] pairs, see try_run();
+	# $runs is a list of [$selected_app, $exe, @exe_args] items, see try_run();
 	# unless $keep_open, the window is hidden and the program quits when all the applications are finished
 	my ($keep_open, $runs, @paths) = @_;
 	for my $run (@$runs)
 	{
-		my ($selected_app, $exe) = @$run;
+		my ($selected_app, $exe, @exe_args) = @$run;
 		for my $filepath (@paths)
 		{
-			try_run($selected_app, $exe, $filepath);
+			try_run($selected_app, $exe, $filepath, @exe_args);
 		}
 	}
 	if(not $keep_open)
@@ -1518,6 +1646,7 @@ sub choose_custom_application
 sub open_selected
 {
 	my ($keep_open) = @_;
+	return open_mime_types($keep_open, selected_mime_types()) if $list_mode;
 	my @selected = $slist->get_selected_indices();
 	if(@selected)
 	{
@@ -1993,6 +2122,456 @@ sub filter_apps
 }
 
 
+sub mime_dirs
+{
+	# the directories of the shared MIME-info database which exist, the most precedent first ($XDG_DATA_HOME, then $XDG_DATA_DIRS)
+	my %seen;
+	return grep {-d $_ and not $seen{$_}++} map {File::Spec->catdir($_, 'mime')} (File::BaseDir::xdg_data_home(), File::BaseDir::xdg_data_dirs());
+}
+
+sub read_mime_types
+{
+	# the MIME types which a file of a database directory lists, one in a line (types); none if the file is not there
+	my ($file) = @_;
+	my @types;
+	open my $fh, '<', $file or return ();
+	while(my $line = <$fh>)
+	{
+		$line =~ s/\s+$//;
+		push @types, $line if $line =~ m{^[^/\s]+/[^/\s]+$};
+	}
+	close $fh;
+	return @types;
+}
+
+sub read_mime_map
+{
+	# a file of a database directory which has a "MIME type:name" line for the MIME types it tells of (icons, generic-icons),
+	# as a hash; empty if the file is not there
+	my ($file) = @_;
+	my %map;
+	open my $fh, '<', $file or return %map;
+	while(my $line = <$fh>)
+	{
+		$map{$1} = $2 if $line =~ m{^([^:\s/]+/[^:\s/]+):(\S+)\s*$};
+	}
+	close $fh;
+	return %map;
+}
+
+sub mime_package_files
+{
+	# the source files of the MIME types of a database directory: its packages/*.xml, the Override.xml (which is for the user's
+	# own edits, and takes precedence over all the others of the directory) first
+	my ($dir) = @_;
+	return sort {((basename($a) eq 'Override.xml') ? 0 : 1) <=> ((basename($b) eq 'Override.xml') ? 0 : 1) or $a cmp $b} bsd_glob("$dir/packages/*.xml");
+}
+
+sub mime_types_of_package
+{
+	# the MIME types which a source file defines: the ones it has a <mime-type> element of
+	my ($file) = @_;
+	open my $fh, '<:raw', $file or return ();
+	my $xml = do { local $/; <$fh> };
+	close $fh;
+	my %seen;
+	return grep {m{^[^/\s]+/[^/\s]+$} and not $seen{$_}++} (($xml // '') =~ /<mime-type\s+type\s*=\s*["']([^"']*)["']/g);
+}
+
+sub claimed_scheme_handler_types
+{
+	# the x-scheme-handler/* MIME types which applications claim: no database defines them, they are the URL schemes which an
+	# application can handle. Each applications directory tells of them in its mimeinfo.cache, or in its desktop files when the
+	# cache can not be trusted (see applications_dir_source()).
+	my %claimed;
+	for my $dir (applications_dirs())
+	{
+		my $source = applications_dir_source($dir);
+		if($source->{'index'})
+		{
+			$claimed{$_} = 1 for grep {m{^x-scheme-handler/[^/\s]+$}} keys %{$source->{'index'}};
+		}
+		elsif(open my $fh, '<', $source->{'cache'})
+		{
+			while(my $line = <$fh>)
+			{
+				$claimed{$1} = 1 if $line =~ m{^\s*(x-scheme-handler/[^=\s/]+)\s*=};
+			}
+			close $fh;
+		}
+	}
+	return keys %claimed;
+}
+
+sub xml_unescape
+{
+	# the text of an XML element: the predefined entities and the character references are turned into the characters
+	my ($text) = @_;
+	my %entity = ('lt' => '<', 'gt' => '>', 'amp' => '&', 'quot' => '"', 'apos' => "'");
+	$text =~ s/&(?:#x([0-9a-fA-F]+)|#([0-9]+)|(lt|gt|amp|quot|apos));/defined $1 ? chr(hex $1) : defined $2 ? chr($2) : $entity{$3}/ge;
+	return $text;
+}
+
+sub language_key
+{
+	# a language of the xml:lang attribute (pt-BR, zh-Hant-TW) or of a locale (pt_BR, zh_TW) in a form which can be compared:
+	# lower case, with underscores, and without the script of a language which has a country (zh_TW is zh-Hant-TW)
+	my ($language) = @_;
+	$language = lc $language;
+	$language =~ s/-/_/g;
+	$language =~ s/^([a-z]+)_[a-z]{4}_/$1_/;
+	return $language;
+}
+
+sub mime_type_description
+{
+	# the description of a MIME type, as the <comment> elements of its definition in the shared MIME-info database (the generated
+	# mime/<media>/<subtype>.xml of a database directory) tell it: the one in the best language of the user (see DesktopEntryL10n for how
+	# the languages are told), else the one without xml:lang. The first of the directories which has a definition with a comment decides,
+	# as it does for GIO. undef if no directory has one.
+	my ($type) = @_;
+	my ($media, $subtype) = split m{/}, $type, 2;
+	return undef if not defined $subtype or $media =~ /^\./ or $subtype =~ /^\./;
+	for my $dir (mime_dirs())
+	{
+		open my $fh, '<:raw', File::Spec->catfile($dir, $media, "$subtype.xml") or next;
+		my $xml = do { local $/; <$fh> };
+		close $fh;
+		$xml = decode('UTF-8', $xml // '');
+		my %comment;
+		while($xml =~ m{<comment(?:\s+xml:lang\s*=\s*"([^"]*)")?\s*>(.*?)</comment>}gs)
+		{
+			my $key = defined $1 ? language_key($1) : '';
+			my $text = xml_unescape($2);
+			$text =~ s/^\s+|\s+$//g;
+			$comment{$key} = $text if not exists $comment{$key} and length $text;
+		}
+		for my $language ((map {language_key($_)} DesktopEntryL10n::suffixes_for_env()), '')
+		{
+			return $comment{$language} if exists $comment{$language};
+		}
+	}
+	return undef;
+}
+
+sub load_mime_database
+{
+	# the registered MIME types, and what the list of them needs to know: the shared MIME-info database of all the directories
+	# (see mime_dirs()) lists the MIME types in its types file, and its source files (packages) define them; the URL schemes which
+	# applications claim are listed as well (see claimed_scheme_handler_types()). Each type is split into
+	# its media type and subtype, the media types (@Mime_Media_Types) and the subtypes of each ({media type => [subtypes]}) sorted.
+	# The icons which the database names for the types, and the source files which define each type, are kept as well.
+	my %types;
+	%Mime_Type_Icon = ();
+	%Mime_Type_Generic_Icon = ();
+	%Mime_Type_Sources = ();
+	for my $dir (mime_dirs())
+	{
+		$types{$_} = 1 for read_mime_types("$dir/types");
+		for my $file (mime_package_files($dir))
+		{
+			for my $type (mime_types_of_package($file))
+			{
+				$types{$type} = 1;
+				push @{$Mime_Type_Sources{$type}}, $file;
+			}
+		}
+		# the first directory which names an icon of a type decides it
+		my %icons = read_mime_map("$dir/icons");
+		my %generic_icons = read_mime_map("$dir/generic-icons");
+		for my $type (keys %icons) { $Mime_Type_Icon{$type} = $icons{$type} if not exists $Mime_Type_Icon{$type}; }
+		for my $type (keys %generic_icons) { $Mime_Type_Generic_Icon{$type} = $generic_icons{$type} if not exists $Mime_Type_Generic_Icon{$type}; }
+	}
+	$types{$_} = 1 for claimed_scheme_handler_types();
+	%Mime_Sub_Types = ();
+	for my $type (keys %types)
+	{
+		my ($media, $subtype) = split m{/}, $type, 2;
+		push @{$Mime_Sub_Types{$media}}, $subtype;
+	}
+	@Mime_Media_Types = sort keys %Mime_Sub_Types;
+	@{$Mime_Sub_Types{$_}} = sort @{$Mime_Sub_Types{$_}} for @Mime_Media_Types;
+}
+
+sub mime_theme_icon
+{
+	# the icon of the given name from the icon theme, at the size of the icons of the list; undef if the theme has none.
+	# It is looked for once, and the same icon is used for all the MIME types which have it.
+	my ($name) = @_;
+	return $Mime_Icon_Cache{$name} if exists $Mime_Icon_Cache{$name};
+	my $pixbuf;
+	my $info = eval { Gtk2::IconTheme->get_default->lookup_icon($name, $mime_icon_size, []) };
+	$pixbuf = eval { $info->load_icon } if $info;
+	# the theme gives the size which is the closest to the requested one
+	$pixbuf = $pixbuf->scale_simple($mime_icon_size, $mime_icon_size, 'bilinear')
+		if $pixbuf and ($pixbuf->get_width != $mime_icon_size or $pixbuf->get_height != $mime_icon_size);
+	return $Mime_Icon_Cache{$name} = $pixbuf;
+}
+
+sub mime_type_icon
+{
+	# the default icon of a MIME type, as the Shared MIME-info Database specification has it (and GIO looks for it): the icon which
+	# the database names for the type, if it does; the name of the MIME type with its slash turned into a dash (text/x-diff is
+	# text-x-diff); then the generic icon of the type, which the database names, or else is the media type and -x-generic
+	# (video/ogg is video-x-generic). The icon theme may have none of them: application-octet-stream is the last resort.
+	my ($type) = @_;
+	my ($media) = split m{/}, $type;
+	(my $dashed = $type) =~ s{/}{-};
+	for my $name (grep {defined} ($Mime_Type_Icon{$type}, $dashed, $Mime_Type_Generic_Icon{$type} // "$media-x-generic", 'application-octet-stream'))
+	{
+		my $pixbuf = mime_theme_icon($name);
+		return $pixbuf if $pixbuf;
+	}
+	return undef;
+}
+
+sub mime_filter_help
+{
+	return "Regular expression, not case sensitive. A MIME type is its media type, a slash and its subtype.\n"
+		. "Without a slash, it is matched against the whole MIME type. With a slash, the part before it is matched against\n"
+		. "the media type, and the part after it against the subtype (^ and \$ are the ends of that part).\n"
+		. "\n"
+		. "    pp                    application/pdf, video/3gpp, ...\n"
+		. "    ^(audio|video)/       every audio and video type\n"
+		. "    /xml\$                subtypes ending in xml: application/xml, image/svg+xml, ...\n"
+		. "    ^text/x-.*src\$       text/x-csrc, text/x-c++src, text/x-adasrc, ...\n"
+		. "    ^image/(png|jpe?g)\$  image/png and image/jpeg\n"
+		. "\n"
+		. "Empty: all the MIME types";
+}
+
+sub compile_mime_filter
+{
+	# the text of the filter as a list of regexps: none (all the MIME types match), one (for the whole MIME type), or two (for the
+	# media type and for the subtype) when the text has a slash, which is not escaped. An empty part matches everything, and is undef.
+	# Returns a reference to the list, or undef and the message of the error if the text is no regexp.
+	my ($text) = @_;
+	my @parts = split m{(?<!\\)/}, $text, 2;
+	my @regexps = eval { map {(length $_) ? qr/$_/i : undef} @parts };
+	if($@)
+	{
+		(my $error = $@) =~ s/ at .*? line \d+\.?\s*\z//s;
+		return (undef, $error);
+	}
+	return (\@regexps, undef);
+}
+
+sub mime_type_matches
+{
+	# whether a MIME type is listed by the filter (see compile_mime_filter())
+	my ($regexps, $media, $subtype) = @_;
+	return 1 if not @$regexps;
+	return ("$media/$subtype" =~ $regexps->[0]) ? 1 : 0 if @$regexps == 1;
+	my ($media_regexp, $subtype_regexp) = @$regexps;
+	return 0 if defined $media_regexp and $media !~ $media_regexp;
+	return 0 if defined $subtype_regexp and $subtype !~ $subtype_regexp;
+	return 1;
+}
+
+sub selected_mime_types
+{
+	# the MIME types of the selected rows, in the order of the rows: a row of a media type is no MIME type
+	my @selected;
+	$mime_tree->get_selection->selected_foreach(sub {
+		my ($model, $path, $iter) = @_;
+		my $type = $model->get($iter, $mime_tree_type_colum_index);
+		push @selected, $type if defined $type and length $type;
+	});
+	return @selected;
+}
+
+sub remember_collapsed_media_types
+{
+	# which of the media types in the tree the user has collapsed: a media type which the filter does not list keeps what was
+	# remembered of it, so it is still collapsed when the filter lists it again
+	my $iter = $mime_tree_store->get_iter_first;
+	while(defined $iter)
+	{
+		my $media = $mime_tree_store->get($iter, $mime_tree_media_colum_index);
+		$Mime_Tree_Collapsed{$media} = $mime_tree->row_expanded($mime_tree_store->get_path($iter)) ? 0 : 1;
+		$iter = $mime_tree_store->iter_next($iter);
+	}
+}
+
+sub fill_mime_tree
+{
+	# build the tree of the MIME types which the filter lists: the media types are the parents of their subtypes, and show how many
+	# of them are listed, (4/35) if the filter hides some of the 35, else (35). The media types are expanded, except for the ones
+	# which were collapsed. The MIME types which were selected stay selected, if they are still listed and not in a collapsed row.
+	my ($regexps) = @_;
+	$mime_tree_filled = 1;
+	remember_collapsed_media_types();
+	my %was_selected = map {($_ => 1)} selected_mime_types();
+	my $folder_icon = $mime_tree->render_icon('gtk-directory', 'menu');
+	my (@parents, @to_select);
+	$mime_tree_store->clear;
+	for my $media (@Mime_Media_Types)
+	{
+		my @subtypes = grep {mime_type_matches($regexps, $media, $_)} @{$Mime_Sub_Types{$media}};
+		next if not @subtypes;
+		my $all = scalar @{$Mime_Sub_Types{$media}};
+		my $count = scalar(@subtypes) == $all ? $all : scalar(@subtypes) . "/$all";
+		my $parent = $mime_tree_store->append(undef);
+		$mime_tree_store->set($parent, $mime_tree_icon_colum_index, $folder_icon,
+			$mime_tree_label_colum_index, pango_escape($media) . " <small>($count)</small>",
+			$mime_tree_type_colum_index, '', $mime_tree_media_colum_index, $media);
+		push @parents, [$media, $parent];
+		for my $subtype (@subtypes)
+		{
+			my $type = "$media/$subtype";
+			my $iter = $mime_tree_store->append($parent);
+			$mime_tree_store->set($iter, $mime_tree_label_colum_index, pango_escape($type), $mime_tree_type_colum_index, $type);
+			my $icon = mime_type_icon($type);
+			$mime_tree_store->set($iter, $mime_tree_icon_colum_index, $icon) if defined $icon;
+			push @to_select, $iter if $was_selected{$type};
+		}
+	}
+	# a row can be selected only when its parent is expanded
+	for my $parent (@parents)
+	{
+		$mime_tree->expand_row($mime_tree_store->get_path($parent->[1]), FALSE) if not $Mime_Tree_Collapsed{$parent->[0]};
+	}
+	$mime_tree->get_selection->select_iter($_) for @to_select;
+	mime_selection_changed();
+}
+
+sub mime_filter_changed
+{
+	my ($entry) = @_;
+	my ($regexps, $error) = compile_mime_filter($entry->get_text);
+	if(defined $error)
+	{
+		# the list shows the last filter which was good (all the MIME types, at the start), until this one is fixed
+		fill_mime_tree([]) if not $mime_tree_filled;
+		$entry->modify_text('normal', Gtk2::Gdk::Color->parse('red'));
+		$entry->set_tooltip_text($error . "\n\n" . mime_filter_help());
+		return;
+	}
+	$entry->modify_text('normal', undef);
+	$entry->set_tooltip_text(mime_filter_help());
+	fill_mime_tree($regexps);
+}
+
+sub mime_selection_changed
+{
+	# there is something to open while a MIME type is selected, not only a media type
+	my $sensitive = scalar(selected_mime_types()) ? TRUE : FALSE;
+	$_->set_sensitive($sensitive) for ($btn_open, $btn_open_keep);
+}
+
+sub setup_mime_tree
+{
+	$mime_tree->set_headers_visible(FALSE);
+	$mime_tree->set_rules_hint(TRUE);
+	my $column = Gtk2::TreeViewColumn->new;
+	my $icon_renderer = Gtk2::CellRendererPixbuf->new;
+	my $label_renderer = Gtk2::CellRendererText->new;
+	$column->pack_start($icon_renderer, FALSE);
+	$column->add_attribute($icon_renderer, 'pixbuf', $mime_tree_icon_colum_index);
+	$column->pack_start($label_renderer, TRUE);
+	$column->add_attribute($label_renderer, 'markup', $mime_tree_label_colum_index);
+	# no horizontal scrolling, and the window can be resized to any width: the column takes whatever width is left, and a long
+	# MIME type is ellipsized (it is seen whole in a wider window). A fixed-size but expanding column does not make the list
+	# request the width of its longest line, as the list of the applications does.
+	$label_renderer->set(ellipsize => 'end');
+	$column->set_sizing('fixed');
+	$column->set_fixed_width(120);
+	$column->set_expand(TRUE);
+	$mime_tree->append_column($column);
+	$mime_tree->get_selection->set_mode('multiple');
+	$mime_tree->get_selection->signal_connect('changed' => \&mime_selection_changed);
+	$mime_tree->signal_connect('row-activated' => \&dblclk_mime_tree);
+	$mime_tree->signal_connect('button-press-event' => \&mime_tree_button_press);
+	
+	$filter_label->set_mnemonic_widget($filter_entry);
+	$filter_entry->set_text($opt_filter) if defined $opt_filter;
+	# the tree is built for the given filter (the empty one lists all), then it follows the changes of the text
+	mime_filter_changed($filter_entry);
+	$filter_entry->signal_connect('changed' => \&mime_filter_changed);
+}
+
+sub make_mime_type_button_active
+{
+	# the checkbox of a MIME type above the list of the applications: it does something when it is right clicked, a menu pops up with
+	# the item which opens the MIME type (--mime), so its label is highlighted while the pointer is over the checkbox. The label is
+	# no selectable text, so the highlight is the background of its markup (changing the markup of a selectable label would drop the selection).
+	my ($button, $label, $markup, $mime_type) = @_;
+	my $highlighted = sprintf('<span foreground="black" background="%s">%s</span>', $active_label_color, $markup);
+	$button->signal_connect('enter-notify-event' => sub { $label->set_markup($highlighted); return FALSE; });
+	$button->signal_connect('leave-notify-event' => sub { $label->set_markup($markup); return FALSE; });
+	$button->signal_connect('button-press-event' => sub {
+		my ($widget, $event) = @_;
+		return FALSE if $event->type ne 'button-press' or $event->button != 3;
+		$mime_type_menu_type = $mime_type;
+		$mime_type_menu->popup(undef, undef, undef, undef, $event->button, $event->time);
+		return TRUE;
+	});
+}
+
+sub open_mime_types
+{
+	# a window of the associations of each of the MIME types (--mime), started in parallel
+	my ($keep_open, @types) = @_;
+	return if not @types;
+	try_run_apps($keep_open, [map {[undef, $MIMEOPEN_COMMAND, '--mime', $_]} @types], undef);
+}
+
+sub dblclk_mime_tree
+{
+	my ($tree, $tpath, $tvcol) = @_;
+	my $type = $mime_tree_store->get($mime_tree_store->get_iter($tpath), $mime_tree_type_colum_index);
+	if(not length $type)
+	{
+		# a media type: fold or unfold its subtypes
+		$tree->row_expanded($tpath) ? $tree->collapse_row($tpath) : $tree->expand_row($tpath, FALSE);
+		return;
+	}
+	# open the MIME type of the double-clicked row only, whatever else is selected; holding Shift keeps the window open
+	my $state = Gtk2->get_current_event_state;
+	open_mime_types(($state and ($state & 'shift-mask')) ? 1 : 0, $type);
+}
+
+sub mime_tree_button_press
+{
+	my ($widget, $event) = @_;
+	# right click: context menu of the MIME type under the pointer
+	return FALSE if $event->type ne 'button-press' or $event->button != 3;
+	my ($path) = $mime_tree->get_path_at_pos($event->x, $event->y);
+	return FALSE if not defined $path;
+	my $type = $mime_tree_store->get($mime_tree_store->get_iter($path), $mime_tree_type_colum_index);
+	# no menu for a media type
+	return FALSE if not length $type;
+	# select the row, unless it is part of the selection already
+	my $selection = $mime_tree->get_selection;
+	if(not $selection->path_is_selected($path))
+	{
+		$selection->unselect_all;
+		$selection->select_path($path);
+	}
+	$app_menu_mime_type = $type;
+	@app_menu_files = @{$Mime_Type_Sources{$type} || []};
+	$app_menu_edit->get_child->set_text_with_mnemonic(@app_menu_files > 1 ? '_Edit MIME definitions' : '_Edit MIME definition');
+	# the files as a tooltip, so it is visible which ones are going to be opened
+	$app_menu_edit->set_sensitive(@app_menu_files ? TRUE : FALSE);
+	$app_menu_edit->set_tooltip_text(@app_menu_files ? join("\n", @app_menu_files) : "No source file of the MIME type database defines it");
+	$app_menu->popup(undef, undef, undef, undef, $event->button, $event->time);
+	return TRUE;
+}
+
+sub open_menu_mime_type
+{
+	# the associated applications of the MIME type which the menu was popped up for, in a window of their own; this window stays open
+	open_mime_types(1, $app_menu_mime_type) if defined $app_menu_mime_type;
+}
+
+sub edit_mime_type_files
+{
+	# open the source files (XML) which define the MIME type which the menu was popped up for, the same way as the Edit item of an
+	# application opens its .desktop file; this window stays open
+	return if not @app_menu_files;
+	try_run_apps(1, [[undef, $MIMEOPEN_COMMAND]], @app_menu_files);
+}
+
 sub main_window_configure
 {
 	my ($widget, $event) = @_;
@@ -2012,6 +2591,8 @@ sub new {
 		intro => new Gtk2::Label(),
 		scroller => new Gtk2::ScrolledWindow(),
 		label => new Gtk2::Label(),
+		# the box of the label, which is highlighted if the label does something (see make_active())
+		labelbox => new Gtk2::EventBox(),
 	}, $class;
 	$self->init();
 	return $self;
@@ -2024,11 +2605,44 @@ sub init {
 	$self->{label}->set_selectable(TRUE);
 	$self->{container}->pack_start($self->{intro}, FALSE, TRUE, 0);
 	$self->{container}->pack_start($self->{scroller}, TRUE, TRUE, 0);
-	$self->{scroller}->add_with_viewport($self->{label});
+	$self->{labelbox}->add($self->{label});
+	# the box is as wide as the label, not as the scroller is
+	my $box = new Gtk2::HBox();
+	$box->pack_start($self->{labelbox}, FALSE, FALSE, 0);
+	$self->{scroller}->add_with_viewport($box);
 	$self->{scroller}->set_policy('never', 'never');
 	$self->{scroller}->get_children->set_shadow_type('none');
 	$self->{scroller}->set_size_request(295, -1);
 	$self->{scroller}->get_children->signal_connect('scroll-event' => \&scroll_viewport);
+}
+
+sub make_active
+{
+	# the label does something: $on_activate is called by the item (with the text and the stock icon given) which its popup menu (the
+	# one of a selectable label, with Copy in it) gets, and the label is highlighted while the pointer is over it, so it is seen that
+	# it is no plain text
+	my ($self, $on_activate, $item_text, $item_stock) = @_;
+	my ($box, $label) = ($self->{labelbox}, $self->{label});
+	$box->add_events(['enter-notify-mask', 'leave-notify-mask']);
+	$box->signal_connect('enter-notify-event' => sub {
+		$box->modify_bg('normal', Gtk2::Gdk::Color->parse($main::active_label_color));
+		$label->modify_fg('normal', Gtk2::Gdk::Color->parse('black'));
+		return FALSE;
+	});
+	$box->signal_connect('leave-notify-event' => sub {
+		$box->modify_bg('normal', undef);
+		$label->modify_fg('normal', undef);
+		return FALSE;
+	});
+	$label->signal_connect('populate-popup' => sub {
+		my ($widget, $menu) = @_;
+		my $item = Gtk2::ImageMenuItem->new_with_mnemonic($item_text);
+		$item->set_image(Gtk2::Image->new_from_stock($item_stock, 'menu'));
+		$item->signal_connect('activate' => $on_activate);
+		$menu->append(Gtk2::SeparatorMenuItem->new);
+		$menu->append($item);
+		$menu->show_all;
+	});
 }
 
 sub set_content
