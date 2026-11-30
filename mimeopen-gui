@@ -523,7 +523,8 @@ $app_menu_file = undef;
 
 if($mime_mode)
 {
-	set_stock_button_label($btn_save_close, 'Save & Close');
+	# the labels of the stock Save and Close buttons, in the user's language
+	set_stock_button_label($btn_save_close, stock_label_text('gtk-save', 'Save') . ' & ' . stock_label_text('gtk-close', 'Close'));
 	$btn_save_close->signal_connect('clicked' => \&btnclk_save_close);
 	$btn_save->signal_connect('clicked' => \&btnclk_save);
 	$btn_revert->set_tooltip_text("Discard the changes which are not saved yet");
@@ -1701,6 +1702,15 @@ sub add_key_binding
 	my ($key, $modifier) = Gtk2::Accelerator->parse($keyname);
 	$accelgroup->connect($key, $modifier, 'visible', $sub);
 	$widget->add_accel_group($accelgroup);
+}
+
+sub stock_label_text
+{
+	# the label of a stock item as GTK translates it, as a plain text: a label widget cuts the mnemonic underline off
+	my ($stock_id, $fallback) = @_;
+	my $stock = Gtk2::Stock->lookup($stock_id);
+	return $fallback if not defined $stock or not defined $stock->{'label'};
+	return Gtk2::Label->new_with_mnemonic($stock->{'label'})->get_text;
 }
 
 sub set_stock_button_label
