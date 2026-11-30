@@ -29,6 +29,9 @@ $LF = "\n";
 $MIMEOPEN_COMMAND = $0;
 $0 = "mimeopen-gui";
 $main_window_title = "Select application to open with...";
+# the gutter of the rearranged rows which are not saved yet: width of its column and of its bar
+$gutter_width = 7;
+$gutter_bar_width = 3;
 # An entry of an applications directory (a desktop file or a directory) which is modified more than this many seconds after
 # its mimeinfo.cache was written makes the cache stale. The slack covers the write of the cache itself (the directory is changed
 # when the file is put in place) and the coarse timestamps of some file systems (2 seconds of FAT, 2 seconds which Windows adds).
@@ -463,6 +466,25 @@ for my $checkbox_set ([$checkbox_column, 'user'], [$system_checkbox_column, 'sys
 	my ($renderer) = $column->get_cell_renderers;
 	$renderer->signal_connect('toggled', \&toggle_default_app_checkbox, $which);
 	$column->set_cell_data_func($renderer, make_checkbox_cell_data_func($which));
+	if($mime_mode)
+	{
+		# the width of one character is kept for the asterisk of a changed checkbox, so the column does not change its width
+		my $mark_renderer = Gtk2::CellRendererText->new;
+		$mark_renderer->set('width-chars' => 1);
+		$column->pack_start($mark_renderer, FALSE);
+		$column->set_cell_data_func($mark_renderer, make_checkbox_mark_data_func($which));
+	}
+}
+if($mime_mode)
+{
+	# a gutter at the left of the rows which are rearranged and not saved yet: a column of its own,
+	# the bar itself is drawn over it after the list has drawn the rows (which gives it the exact height of a row)
+	$gutter_column = Gtk2::TreeViewColumn->new;
+	$gutter_column->pack_start(Gtk2::CellRendererText->new, FALSE);
+	$gutter_column->set_sizing('fixed');
+	$gutter_column->set_fixed_width($gutter_width);
+	$slist->insert_column($gutter_column, 0);
+	$slist->signal_connect_after('expose-event' => \&list_draw_gutter);
 }
 # the columns are visible for a single (checked) MIME type only
 apply_list_mode();
@@ -1113,9 +1135,77 @@ sub save_changes
 	my $error = $@;
 	# what was written before a failure is on the disk
 	eval { load_default_apps_config(); 1 } if not $saved;
+	invalidate_pending();
 	return 1 if $saved;
 	error_message("Could not save the settings.", $error);
 	return 0;
+}
+
+sub invalidate_pending
+{
+	# the changes which are not saved yet are to be recalculated and redrawn
+	$Pending_Changes = undef;
+	$slist->queue_draw;
+}
+
+sub list_draw_gutter
+{
+	# after the list has drawn its rows: a bar in the gutter of each row which is rearranged and not saved yet
+	my ($widget, $event) = @_;
+	my $window = $widget->get_bin_window;
+	return FALSE if not defined $window or $event->window != $window;
+	my $gc = $widget->get_style->text_gc('normal');
+	for my $slist_index (0 .. $#{$slist->{'data'}})
+	{
+		my $app_n = $slist->{'data'}->[$slist_index]->[$slist_app_index_colum_index];
+		next if $app_n < 0 or not has_pending($app_n, 'moved');
+		my $area = $widget->get_background_area(Gtk2::TreePath->new($slist_index), $gutter_column);
+		$window->draw_rectangle($gc, TRUE, $area->x + 1, $area->y, $gutter_bar_width, $area->height);
+	}
+	return FALSE;
+}
+
+sub pending_changes
+{
+	# changes which are not saved yet, as {app index => {user => 1, system => 1, moved => 1}}:
+	# a checkbox which differs from the settings files, or a ticked application which is not at the same place
+	# among the ticked ones as it was in the user settings (applications ticked or unticked above it move it, too)
+	return $Pending_Changes if defined $Pending_Changes;
+	my (%changes, %app_n_of, %seen, @now_order);
+	for my $slist_index (0 .. $#{$slist->{'data'}})
+	{
+		my $app = app_at($slist_index);
+		next if not defined $app;
+		my $row = $slist->{'data'}->[$slist_index];
+		my $app_n = $row->[$slist_app_index_colum_index];
+		my $name = desktop_file_id($app);
+		$app_n_of{$name} = $app_n;
+		for my $which ('user', 'system')
+		{
+			my $ticked = $row->[$which eq 'system' ? $slist_system_default_app_checkbox_colum_index : $slist_default_app_checkbox_colum_index] ? 1 : 0;
+			my $saved = @{$Default_Files{$which}->{$name} || []} ? 1 : 0;
+			$changes{$app_n}{$which} = 1 if $ticked != $saved;
+		}
+		push @now_order, $name if $row->[$slist_default_app_checkbox_colum_index] and not $seen{$name}++;
+	}
+	# the place among the ticked applications now, and in the user settings
+	my @was_order = grep {exists $app_n_of{$_}} @{$Default_Names{'user'}};
+	my (%now_place, %was_place);
+	@now_place{@now_order} = (0 .. $#now_order);
+	@was_place{@was_order} = (0 .. $#was_order);
+	for my $name (@now_order)
+	{
+		$changes{$app_n_of{$name}}{'moved'} = 1 if not defined $was_place{$name} or $was_place{$name} != $now_place{$name};
+	}
+	return $Pending_Changes = \%changes;
+}
+
+sub has_pending
+{
+	# the application has a change which is not saved yet (of the given kind, if any)
+	my ($app_n, $kind) = @_;
+	my $changes = pending_changes()->{$app_n} or return 0;
+	return defined $kind ? ($changes->{$kind} ? 1 : 0) : 1;
 }
 
 sub checkbox_editable
@@ -1150,6 +1240,17 @@ sub make_checkbox_cell_data_func
 	};
 }
 
+sub make_checkbox_mark_data_func
+{
+	# an asterisk next to a checkbox which is changed and not saved yet
+	my ($which) = @_;
+	return sub {
+		my ($column, $cell, $model, $iter) = @_;
+		my $app_n = $model->get($iter, $slist_app_index_colum_index);
+		$cell->set(text => ($app_n >= 0 and has_pending($app_n, $which)) ? '*' : '');
+	};
+}
+
 sub checkbox_tooltip_text
 {
 	my ($which, $app_n, $is_ticked) = @_;
@@ -1157,15 +1258,25 @@ sub checkbox_tooltip_text
 	return undef if not defined $app or not defined $default_mime_type;
 	my $name = desktop_file_id($app);
 	my $settings = $which eq 'system' ? 'system settings' : 'user settings';
+	my $unsaved = $mime_mode ? has_pending($app_n, $which) : 0;
+	my $files = join("\n", @{$Default_Files{$which}->{$name} || []});
+	my $target = layer_target($which);
 	my $text;
-	if($is_ticked)
+	if($is_ticked and $unsaved)
 	{
-		$text = "Default Application in $settings\n" . join("\n", @{$Default_Files{$which}->{$name} || []});
+		$text = "Unsaved: will be set as default Application in $settings" . (defined $target ? "\n$target" : '');
+	}
+	elsif($is_ticked)
+	{
+		$text = "Default Application in $settings\n$files";
+	}
+	elsif($unsaved)
+	{
+		$text = "Unsaved: will be removed from the default Applications in $settings\n$files";
 	}
 	else
 	{
-		my $file = layer_target($which);
-		$text = defined $file ? "Set as default Application in $settings\n" . $file : "Not default Application in $settings";
+		$text = defined $target ? "Set as default Application in $settings\n$target" : "Not default Application in $settings";
 	}
 	return $text;
 }
@@ -1192,8 +1303,15 @@ sub list_tooltip
 
 sub list_rows_reordered
 {
-	# the order of the rows is saved on demand in the mode of managing a MIME type
-	return if $mime_mode or $list_reorder_pending or $list_refreshing or not defined $default_mime_type;
+	if($mime_mode)
+	{
+		# the order of the rows is saved on demand in the mode of managing a MIME type;
+		# let the drag-and-drop finish (insertion of the new row and deletion of the old one) before looking at the rows
+		$Pending_Changes = undef;
+		Glib::Idle->add(sub { invalidate_pending(); return FALSE; });
+		return;
+	}
+	return if $list_reorder_pending or $list_refreshing or not defined $default_mime_type;
 	$list_reorder_pending = 1;
 	# let the drag-and-drop finish (insertion of the new row and deletion of the old one)
 	Glib::Idle->add(sub {
@@ -1245,6 +1363,7 @@ sub toggle_default_app_checkbox
 	{
 		$slist->{'data'}->[$slist_index]->[$ticked_colum_index] = !$is_ticked;
 	}
+	invalidate_pending() if $mime_mode;
 }
 
 sub try_run
