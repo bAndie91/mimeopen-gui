@@ -4,7 +4,7 @@ use POSIX qw/:sys_wait_h/;
 use Encode qw/encode decode/;
 use Data::Dumper;
 use File::MimeInfo;
-use File::MimeInfo qw/mimetype_canon/;
+use File::MimeInfo qw/mimetype_canon mimetype_isa/;
 use File::MimeInfo::Applications;
 use File::MimeInfo::Magic qw/magic/;
 use File::Basename qw/basename dirname/;
@@ -344,6 +344,8 @@ $basename_row = LabelRow->new();
 $mime_type_row = LabelRow->new();
 $canon_mime_type_row = LabelRow->new();
 $description_row = LabelRow->new();
+$aliases_row = LabelRow->new();
+$parents_row = LabelRow->new();
 $directory_row = LabelRow->new();
 $scrwin = new Gtk2::ScrolledWindow();
 $slist = new Gtk2::SimpleList('icon'=>'pixbuf', 'label'=>'markup', 'is_default'=>'bool', 'is_default_system'=>'bool', 'app_index'=>'hidden');
@@ -392,6 +394,8 @@ $cntr1->pack_start($basename_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($mime_type_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($canon_mime_type_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($description_row->container, FALSE, TRUE, 0);
+$cntr1->pack_start($aliases_row->container, FALSE, TRUE, 0);
+$cntr1->pack_start($parents_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($directory_row->container, FALSE, TRUE, 0);
 if($list_mode)
 {
@@ -475,10 +479,18 @@ elsif(scalar @mime_types == 1)
 	{
 		$canon_mime_type_row->intro_text("Canonical MIME type:");
 		$canon_mime_type_row->label_markup(pango_italic($canon_mime_type));
-		$canon_mime_type_row->make_active(sub { open_mime_types(1, $canon_mime_type); }, "_$associated_applications_text", 'gtk-properties') if $file_mode;
+		$canon_mime_type_row->make_active(sub { open_mime_types(1, $canon_mime_type); }, "_$associated_applications_text", 'gtk-properties');
 	}
 	if($mime_mode)
 	{
+		# the types which this one is related to: its aliases (it has some if it is not an alias itself), and the types which it
+		# inherits from: the applications of them are listed with its own (mime_applications_all() of the library: of the direct parents,
+		# which are the ones of the subclasses files, and text/plain and application/octet-stream by the rules of the specification)
+		my @aliases = $mime_types[0] eq $canon_mime_type ? mime_aliases_of($canon_mime_type) : ();
+		my %seen = ($canon_mime_type => 1);
+		my @parents = grep {not $seen{$_}++} map {mimetype_canon($_)} mimetype_isa($mime_types[0]);
+		show_related_types($aliases_row, scalar(@aliases) == 1 ? "Alias:" : "Aliases:", @aliases);
+		show_related_types($parents_row, "Inherits from:", @parents);
 		# what the MIME type is, for the one which this window is of (an alias has no description of its own: its canonical type has)
 		my $description = mime_type_description($mime_types[0]);
 		$description = mime_type_description($canon_mime_type) if not defined $description;
@@ -715,6 +727,8 @@ if($basename_row->label->get_text eq '') { $basename_row->container->hide; }
 if($directory_row->label->get_text eq '') { $directory_row->container->hide; }
 if($canon_mime_type_row->label->get_text eq '') { $canon_mime_type_row->container->hide; }
 if($description_row->label->get_text eq '') { $description_row->container->hide; }
+$aliases_row->hide_if_empty;
+$parents_row->hide_if_empty;
 if($list_mode) { $mime_type_row->container->hide; }
 Gtk2->main();
 exit($EXIT_STATUS);
@@ -2203,6 +2217,34 @@ sub claimed_scheme_handler_types
 	return keys %claimed;
 }
 
+sub mime_aliases_of
+{
+	# the aliases of a (canonical) MIME type, sorted: the aliases files of the database directories have an "alias type" line for each
+	# of them, and the first directory which names an alias decides what it is an alias of
+	my ($type) = @_;
+	my %canonical_of;
+	for my $dir (mime_dirs())
+	{
+		open my $fh, '<', File::Spec->catfile($dir, 'aliases') or next;
+		while(my $line = <$fh>)
+		{
+			$canonical_of{$1} = $2 if $line =~ m{^(\S+/\S+)\s+(\S+/\S+)\s*$} and not exists $canonical_of{$1};
+		}
+		close $fh;
+	}
+	return sort grep {$canonical_of{$_} eq $type} keys %canonical_of;
+}
+
+sub show_related_types
+{
+	# a row of the header which lists MIME types, each on a line of its own: the applications associated with it are opened in the
+	# --mime mode, by its popup menu. No types, no row.
+	my ($row, $intro, @types) = @_;
+	return if not @types;
+	$row->intro_text($intro);
+	$row->set_items(map {my $type = $_; [pango_italic($type), sub { open_mime_types(1, $type); }, "_$associated_applications_text", 'gtk-properties']} @types);
+}
+
 sub xml_unescape
 {
 	# the text of an XML element: the predefined entities and the character references are turned into the characters
@@ -2607,7 +2649,7 @@ sub init {
 	$self->{container}->pack_start($self->{scroller}, TRUE, TRUE, 0);
 	$self->{labelbox}->add($self->{label});
 	# the box is as wide as the label, not as the scroller is
-	my $box = new Gtk2::HBox();
+	my $box = $self->{box} = new Gtk2::HBox();
 	$box->pack_start($self->{labelbox}, FALSE, FALSE, 0);
 	$self->{scroller}->add_with_viewport($box);
 	$self->{scroller}->set_policy('never', 'never');
@@ -2618,11 +2660,17 @@ sub init {
 
 sub make_active
 {
-	# the label does something: $on_activate is called by the item (with the text and the stock icon given) which its popup menu (the
-	# one of a selectable label, with Copy in it) gets, and the label is highlighted while the pointer is over it, so it is seen that
-	# it is no plain text
-	my ($self, $on_activate, $item_text, $item_stock) = @_;
-	my ($box, $label) = ($self->{labelbox}, $self->{label});
+	# the label does something: see make_label_active()
+	my ($self, @active) = @_;
+	make_label_active($self->{labelbox}, $self->{label}, @active);
+}
+
+sub make_label_active
+{
+	# the label (in its box) does something: $on_activate is called by the item (with the text and the stock icon given) which its popup
+	# menu (the one of a selectable label, with Copy in it) gets, and the label is highlighted while the pointer is over it, so it is
+	# seen that it is no plain text
+	my ($box, $label, $on_activate, $item_text, $item_stock) = @_;
 	$box->add_events(['enter-notify-mask', 'leave-notify-mask']);
 	$box->signal_connect('enter-notify-event' => sub {
 		$box->modify_bg('normal', Gtk2::Gdk::Color->parse($main::active_label_color));
@@ -2643,6 +2691,38 @@ sub make_active
 		$menu->append($item);
 		$menu->show_all;
 	});
+}
+
+sub set_items
+{
+	# a line for each of the items instead of the label: $items are [markup, @active] lists, each of them has a label of its own,
+	# which does something (see make_label_active())
+	my ($self, @items) = @_;
+	my $lines = new Gtk2::VBox(FALSE, 0);
+	for my $item (@items)
+	{
+		my ($markup, @active) = @$item;
+		my $label = new Gtk2::Label();
+		$label->set_alignment(0, 0);
+		$label->set_selectable(TRUE);
+		$label->set_markup($markup);
+		my $labelbox = new Gtk2::EventBox();
+		$labelbox->add($label);
+		make_label_active($labelbox, $label, @active);
+		my $line = new Gtk2::HBox();
+		$line->pack_start($labelbox, FALSE, FALSE, 0);
+		$lines->pack_start($line, FALSE, FALSE, 0);
+	}
+	$self->{box}->remove($self->{labelbox});
+	$self->{box}->pack_start($lines, FALSE, FALSE, 0);
+	$self->{has_items} = scalar @items;
+}
+
+sub hide_if_empty
+{
+	# a row which has no text and no items is not shown
+	my ($self) = @_;
+	$self->container->hide if not $self->{has_items} and $self->label->get_text eq '';
 }
 
 sub set_content
