@@ -170,7 +170,17 @@ if(scalar @Files > 1)
 			for my $id (File::MimeInfo::Applications::_read_list($mimetype, $cache))
 			{
 				my $app = find_desktop_entry($id);
-				push @apps, $app if defined $app and index(File::Spec->canonpath($app->{'file'}), $dir) == 0;
+				next if not defined $app;
+				if(index(File::Spec->canonpath($app->{'file'}), $dir) == 0)
+				{
+					push @apps, $app;
+				}
+				else
+				{
+					# this directory lists a file of the ID, which a file of a more precedent directory shadows
+					my $shadowed_file = find_desktop_file($dir, $id);
+					report_shadowed($id, $app->{'file'}, $shadowed_file) if defined $shadowed_file;
+				}
 			}
 		}
 		return @apps;
@@ -568,11 +578,42 @@ sub app_at
 sub applications_dirs
 {
 	# the applications directories which exist, the most precedent first ($XDG_DATA_HOME, then $XDG_DATA_DIRS),
-	# each with a slash at the end
-	if(not @Applications_Dirs)
+	# each with a slash at the end. They are what File::BaseDir::data_dirs('applications') would list;
+	# what pointed to each candidate, and whether it is scanned, is said on stderr (once).
+	if(not $Applications_Dirs_Collected)
 	{
-		my %seen;
-		@Applications_Dirs = grep {!$seen{$_}++} map {File::Spec->canonpath($_) . '/'} File::BaseDir::data_dirs('applications');
+		$Applications_Dirs_Collected = 1;
+		my ($home_set, $dirs_set) = ($ENV{'XDG_DATA_HOME'} ? 1 : 0, $ENV{'XDG_DATA_DIRS'} ? 1 : 0);
+		warn "$0: looking for desktop files: \$XDG_DATA_HOME " . ($home_set ? "is $ENV{'XDG_DATA_HOME'}" : "is not set, its default is used")
+			. ", \$XDG_DATA_DIRS " . ($dirs_set ? "is $ENV{'XDG_DATA_DIRS'}" : "is not set, its default is used") . "\n";
+		my @candidates = ([File::BaseDir::xdg_data_home(), '$XDG_DATA_HOME' . ($home_set ? '' : ' (default)')]);
+		my @data_dirs = File::BaseDir::xdg_data_dirs();
+		for my $i (0 .. $#data_dirs)
+		{
+			push @candidates, [$data_dirs[$i], sprintf('entry %d of $XDG_DATA_DIRS%s', $i + 1, $dirs_set ? '' : ' (default)')];
+		}
+		my %scanned_from;
+		for my $candidate (@candidates)
+		{
+			my ($data_dir, $pointed_by) = @$candidate;
+			my $dir = File::Spec->canonpath(File::Spec->catdir($data_dir, 'applications'));
+			my $fate;
+			if(defined $scanned_from{$dir})
+			{
+				$fate = "not scanned again, it was already found through $scanned_from{$dir}";
+			}
+			elsif(not (-d $dir and -r $dir))
+			{
+				$fate = "not scanned, it does not exist or is not readable";
+			}
+			else
+			{
+				$scanned_from{$dir} = $pointed_by;
+				push @Applications_Dirs, "$dir/";
+				$fate = "scanned";
+			}
+			warn "$0: applications directory $dir: $fate; pointed to by $pointed_by\n";
+		}
 	}
 	return @Applications_Dirs;
 }
@@ -603,6 +644,28 @@ sub find_desktop_entry
 		return File::DesktopEntry->new($file) if defined $file;
 	}
 	return undef;
+}
+
+sub report_shadowed
+{
+	# a desktop file which is not shown, because a file of the same desktop file ID in a more precedent directory shadows it;
+	# said on stderr once for a file, however many times the applications are collected
+	my ($id, $shadowing_file, $shadowed_file) = @_;
+	return if $Reported_Duplicates{$shadowed_file}++;
+	warn "$0: duplicate desktop file ID $id: $shadowed_file is shadowed by $shadowing_file\n";
+}
+
+sub report_shadowed_copies
+{
+	# the files of the ID of a shown application in the other applications directories: all of them are shadowed by its file
+	my ($app) = @_;
+	my $id = desktop_file_id($app);
+	my $file = File::Spec->canonpath($app->{'file'});
+	for my $dir (applications_dirs())
+	{
+		my $other = find_desktop_file($dir, $id);
+		report_shadowed($id, $file, $other) if defined $other and File::Spec->canonpath($other) ne $file;
+	}
 }
 
 sub desktop_file_id
@@ -1421,6 +1484,7 @@ sub collect_apps
 	
 	%FilterApps_Seen = ();
 	@apps = grep {&filter_apps} @all_default_apps, @all_canonical_apps, @all_other_nonaliased_apps;
+	report_shadowed_copies($_) for @apps;
 }
 
 sub apply_list_mode
