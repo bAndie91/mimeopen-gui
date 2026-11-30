@@ -10,6 +10,7 @@ use File::MimeInfo::Magic qw/magic/;
 use File::Basename qw/basename dirname/;
 use File::BaseDir ();
 use File::Glob qw/bsd_glob/;
+use File::Find ();
 use File::DesktopEntry;
 use File::Spec;
 use Glib qw/TRUE FALSE/;
@@ -27,6 +28,13 @@ $LF = "\n";
 $MIMEOPEN_COMMAND = $0;
 $0 = "mimeopen-gui";
 $main_window_title = "Select application to open with...";
+# An entry of an applications directory (a desktop file or a directory) which is modified more than this many seconds after
+# its mimeinfo.cache was written makes the cache stale. The slack covers the write of the cache itself (the directory is changed
+# when the file is put in place) and the coarse timestamps of some file systems (2 seconds of FAT, 2 seconds which Windows adds).
+$cache_mtime_slack = 3;
+# A mimeinfo.cache dated later than this many seconds from now cannot be trusted at all, as nothing would look newer than it.
+# Smaller differences are clock skew (NFS, another machine's clock): 5 minutes is what Kerberos tolerates by default.
+$clock_skew_tolerated = 300;
 $Screen = Gtk2::Gdk::Screen->get_default;
 $xdg = File::XDG->new( name => 'mimeopen-gui', api => 1 );
 mkdir $xdg->config_home if ! -d $xdg->config_home;
@@ -165,9 +173,9 @@ if(scalar @Files > 1)
 		my @apps;
 		for my $dir (applications_dirs())
 		{
-			my $cache = File::Spec->catfile($dir, 'mimeinfo.cache');
-			next unless -f $cache and -r _;
-			for my $id (File::MimeInfo::Applications::_read_list($mimetype, $cache))
+			my $source = applications_dir_source($dir);
+			my @ids = $source->{'index'} ? @{$source->{'index'}->{$mimetype} || []} : File::MimeInfo::Applications::_read_list($mimetype, $source->{'cache'});
+			for my $id (@ids)
 			{
 				my $app = find_desktop_entry($id);
 				next if not defined $app;
@@ -616,6 +624,127 @@ sub applications_dirs
 		}
 	}
 	return @Applications_Dirs;
+}
+
+sub log_once
+{
+	# a message on stderr, once for the same text
+	my ($message) = @_;
+	warn $message if not $Logged{$message}++;
+}
+
+sub format_duration
+{
+	# seconds as a short text: 45 s, 7 min, 3 h 20 min, 2 d 5 h
+	my $seconds = abs(shift);
+	return sprintf('%d s', $seconds) if $seconds < 120;
+	my @parts;
+	for my $unit (['d', 86400], ['h', 3600], ['min', 60])
+	{
+		next if $seconds < $unit->[1];
+		push @parts, int($seconds / $unit->[1]) . ' ' . $unit->[0];
+		$seconds %= $unit->[1];
+	}
+	return join ' ', @parts[0 .. ($#parts < 1 ? $#parts : 1)];
+}
+
+sub format_time
+{
+	return POSIX::strftime('%Y-%m-%d %H:%M:%S', localtime $_[0]);
+}
+
+sub cache_staleness
+{
+	# why the mimeinfo.cache of an applications directory cannot be trusted, as a text; undef if it can.
+	# The cache is a copy of what the desktop files said when update-desktop-database ran: it is stale when the directory
+	# or a directory below it, or any of the desktop files, was modified after that. The mtime of a directory tells of a
+	# desktop file added or removed, whatever mtime the file itself has (a package keeps the one of its build).
+	my ($dir, $cache) = @_;
+	my @cache_stat = stat $cache;
+	return "it has no mimeinfo.cache" if not @cache_stat or not -f _;
+	return "its mimeinfo.cache is not readable" if not -r $cache;
+	my $cache_mtime = $cache_stat[9];
+	my $in_future = $cache_mtime - time;
+	return sprintf("its mimeinfo.cache is dated %s, %s in the future (more than the %s of clock skew which is tolerated), so it cannot be trusted",
+		format_time($cache_mtime), format_duration($in_future), format_duration($clock_skew_tolerated)) if $in_future > $clock_skew_tolerated;
+	my @newer;
+	(my $root = $dir) =~ s{/+$}{};
+	File::Find::find({no_chdir => 1, wanted => sub {
+		my $path = $File::Find::name;
+		my @stat = lstat $path or return;
+		my ($kind, $mtime);
+		if(-d _)
+		{
+			($kind, $mtime) = ('directory', $stat[9]);
+		}
+		elsif($path =~ /\.desktop$/)
+		{
+			# a link to a desktop file: the mtime of the file itself
+			@stat = stat $path;
+			return if not @stat or not -f _;
+			($kind, $mtime) = ('desktop file', $stat[9]);
+		}
+		else
+		{
+			return;
+		}
+		push @newer, [$mtime, $kind, $path] if $mtime > $cache_mtime + $cache_mtime_slack;
+	}}, $root);
+	return undef if not @newer;
+	# the newest ones are the evidence which is told
+	@newer = sort {$b->[0] <=> $a->[0] or $a->[2] cmp $b->[2]} @newer;
+	my @shown = map {sprintf("%s %s (modified %s, %s after the cache)", $_->[1], $_->[2], format_time($_->[0]), format_duration($_->[0] - $cache_mtime))} @newer[0 .. ($#newer < 2 ? $#newer : 2)];
+	return sprintf("its mimeinfo.cache (written %s) is stale, newer than it: %s%s",
+		format_time($cache_mtime), join('; ', @shown), @newer > 3 ? sprintf("; and %d more", @newer - 3) : "");
+}
+
+sub scan_desktop_files
+{
+	# what update-desktop-database would write into the mimeinfo.cache of an applications directory, as {MIME type => [IDs]}:
+	# the desktop files below the directory (the ID has a dash for each slash of the path), but not the ones with Hidden=true
+	# or without a MimeType; the IDs are sorted. A file which cannot be parsed is told on stderr and left out.
+	my ($dir) = @_;
+	(my $root = $dir) =~ s{/+$}{};
+	my %index;
+	File::Find::find({no_chdir => 1, wanted => sub {
+		my $path = $File::Find::name;
+		return unless $path =~ /\.desktop$/ and -f $path;
+		(my $id = substr($path, length($root) + 1)) =~ s{/+}{-}g;
+		my ($mime_types, $hidden, $valid);
+		# the library complains about the missing keys itself, what is told here is enough
+		my $parsed = eval {
+			local $SIG{'__WARN__'} = sub {};
+			my $entry = File::DesktopEntry->new($path);
+			($mime_types, $hidden) = ($entry->get('MimeType'), $entry->get('Hidden'));
+			$valid = defined $mime_types || defined $entry->get('Type') || defined $entry->get('Name');
+			1;
+		};
+		if(not $parsed or not $valid)
+		{
+			log_once("$0: could not parse $path" . ($parsed ? ": it has no Desktop Entry group" : ": $@") . "\n");
+			return;
+		}
+		return if not defined $mime_types or lc($hidden // '') eq 'true';
+		my %seen;
+		push @{$index{$_}}, $id for grep {length and not $seen{$_}++} split /;/, $mime_types;
+	}}, $root);
+	@{$index{$_}} = sort @{$index{$_}} for keys %index;
+	return \%index;
+}
+
+sub applications_dir_source
+{
+	# where the desktop file IDs of the MIME types of an applications directory come from, for the current collecting
+	# of the applications: {cache => the mimeinfo.cache} while it is not stale, {index => {MIME type => [IDs]}} from the
+	# desktop files themselves when it is missing, unreadable, stale or dated in the future
+	my ($dir) = @_;
+	return $Dir_Source{$dir} if $Dir_Source{$dir};
+	my $cache = File::Spec->catfile($dir, 'mimeinfo.cache');
+	my $reason = cache_staleness($dir, $cache);
+	return $Dir_Source{$dir} = {'cache' => $cache} if not defined $reason;
+	(my $shown = $dir) =~ s{/+$}{};
+	log_once("$0: applications directory $shown: $reason; its desktop files are read instead\n");
+	return $Dir_Source{$dir} = {'index' => scan_desktop_files($dir)};
 }
 
 sub find_desktop_file
@@ -1446,6 +1575,7 @@ sub collect_apps
 	my @all_canonical_apps = ();
 	my @all_other_nonaliased_apps = ();
 	%App_Mime_Types = ();
+	%Dir_Source = ();
 	# set for a single MIME type only, which is when the default apps can be edited
 	$default_mime_type = undef;
 	@default_mime_keys = ();
