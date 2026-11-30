@@ -499,6 +499,15 @@ $slist->signal_connect('query-tooltip', \&list_tooltip);
 
 # context menu of an application row
 $app_menu = Gtk2::Menu->new;
+if(not $mime_mode)
+{
+	# the same as the second Open button, for this application only
+	$app_menu_open = Gtk2::ImageMenuItem->new_with_mnemonic('_Open with this app');
+	$app_menu_open->set_image(Gtk2::Image->new_from_stock('gtk-open', 'menu'));
+	$app_menu_open->set_tooltip_text("application chooser stays open");
+	$app_menu_open->signal_connect('activate' => \&open_menu_app);
+	$app_menu->append($app_menu_open);
+}
 $app_menu_run = Gtk2::ImageMenuItem->new_with_mnemonic('_Start empty');
 $app_menu_run->set_image(Gtk2::Image->new_from_stock('gtk-execute', 'menu'));
 $app_menu_run->set_tooltip_text("Start the application without any file or URL");
@@ -1603,6 +1612,13 @@ sub dblclk_list_run
 	# a double-click on a checkbox is not meant for starting the application
 	return if defined $tvcol and defined {'is_default' => 1, 'is_default_system' => 1}->{$tvcol->get_title};
 	run_app_without_file(app_at(($tpath->get_indices)[0]));
+}
+
+sub open_menu_app
+{
+	# open the files with the application which the menu was popped up for; this window stays open
+	return if not defined $app_menu_app;
+	try_run_apps(1, [[$app_menu_app, undef]], @Files);
 }
 
 sub run_menu_app_without_file
