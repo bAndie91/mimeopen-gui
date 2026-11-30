@@ -325,6 +325,7 @@ if($mime_mode)
 {
 	$btn_save_close = Gtk2::Button->new_from_stock('gtk-save');
 	$btn_save = Gtk2::Button->new_from_stock('gtk-save');
+	$btn_revert = Gtk2::Button->new_from_stock('gtk-revert-to-saved');
 }
 else
 {
@@ -350,7 +351,7 @@ $cntr1->pack_start($input_cmd, FALSE, TRUE, 0) if not $mime_mode;
 $cntr1->pack_start($cntr3, FALSE, TRUE, 0);
 $scrwin->add($slist);
 $cntr3->pack_start($cntr3a, TRUE, TRUE, 0);
-$cntr3a->pack_start($_, TRUE, FALSE, 0) for ($mime_mode ? ($btn_save_close, $btn_save) : ($btn_open, $btn_open_keep));
+$cntr3a->pack_start($_, TRUE, FALSE, 0) for ($mime_mode ? ($btn_save_close, $btn_save, $btn_revert) : ($btn_open, $btn_open_keep));
 $cntr3a->pack_start($btn_cncl, TRUE, FALSE, 0);
 $cntr3->pack_start($btn_edit, FALSE, FALSE, 0);
 
@@ -506,6 +507,10 @@ if($mime_mode)
 	set_stock_button_label($btn_save_close, 'Save & Close');
 	$btn_save_close->signal_connect('clicked' => \&btnclk_save_close);
 	$btn_save->signal_connect('clicked' => \&btnclk_save);
+	$btn_revert->set_tooltip_text("Discard the changes which are not saved yet");
+	$btn_revert->signal_connect('clicked' => \&btnclk_revert);
+	# there is nothing to save or take back yet
+	update_save_buttons();
 }
 else
 {
@@ -1145,7 +1150,20 @@ sub invalidate_pending
 {
 	# the changes which are not saved yet are to be recalculated and redrawn
 	$Pending_Changes = undef;
+	update_save_buttons();
 	$slist->queue_draw;
+}
+
+sub unsaved_changes
+{
+	return scalar(keys %{pending_changes()}) ? 1 : 0;
+}
+
+sub update_save_buttons
+{
+	# the buttons which save or take back the changes are usable only while there is a change which is not saved yet
+	my $sensitive = unsaved_changes() ? TRUE : FALSE;
+	$_->set_sensitive($sensitive) for ($btn_save_close, $btn_save, $btn_revert);
 }
 
 sub list_draw_gutter
@@ -1303,6 +1321,8 @@ sub list_tooltip
 
 sub list_rows_reordered
 {
+	# the rows are removed to be built again, which is no reordering
+	return if $list_refreshing;
 	if($mime_mode)
 	{
 		# the order of the rows is saved on demand in the mode of managing a MIME type;
@@ -1311,7 +1331,7 @@ sub list_rows_reordered
 		Glib::Idle->add(sub { invalidate_pending(); return FALSE; });
 		return;
 	}
-	return if $list_reorder_pending or $list_refreshing or not defined $default_mime_type;
+	return if $list_reorder_pending or not defined $default_mime_type;
 	$list_reorder_pending = 1;
 	# let the drag-and-drop finish (insertion of the new row and deletion of the old one)
 	Glib::Idle->add(sub {
@@ -1519,12 +1539,22 @@ sub btnclk_open_keep
 
 sub btnclk_save
 {
+	# nothing to do while the button is insensitive, which a key (Enter) does not respect
+	return if not unsaved_changes();
 	save_changes();
 }
 
 sub btnclk_save_close
 {
+	return if not unsaved_changes();
 	main_quit() if save_changes();
+}
+
+sub btnclk_revert
+{
+	# take back the changes which are not saved yet: the list is built again from the settings files
+	refresh_app_list();
+	invalidate_pending();
 }
 
 sub dblclk_list
