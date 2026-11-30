@@ -21,6 +21,7 @@ eval q{ use Linux::UserXAttr ':all'; 1; } or warn "$0: missing module, degrading
 $xattr_available = $@ ? 0 : 1;
 use Config::Backend::INI;
 use File::XDG;
+use Getopt::Long qw/GetOptionsFromArray/;
 $LF = "\n";
 
 
@@ -41,12 +42,19 @@ mkdir $xdg->config_home if ! -d $xdg->config_home;
 $Config = new Config::Backend::INI($xdg->config_home . '/ui.ini');
 $win_w = $Config->get('window.width') || 300;
 $win_h = $Config->get('window.height') || 300;
-$usagetext = "Usage: $0 [<File(s)> | <URI>]\n";
+$usagetext = "Usage: $0 [<File(s)> | <URI>]\n       $0 --mime <MIME type>\n";
 
 
 @Files = map { decode('utf8', $_); } @ARGV;
+GetOptionsFromArray(\@Files, 'mime=s' => \$opt_mime) or die $usagetext;
 
-if(not @Files)
+# With --mime, no file is opened: the associations of the MIME type are managed, and saved on demand only
+$mime_mode = defined $opt_mime ? 1 : 0;
+if($mime_mode)
+{
+	die $usagetext if @Files or $opt_mime !~ m{^[^/\s]+/[^/\s]+$};
+}
+elsif(not @Files)
 {
 	die $usagetext;
 }
@@ -198,7 +206,11 @@ if(scalar @Files > 1)
 %mime_types = ();
 %file_mime_types = ();
 
-if($Files[0] =~ /^([[:alnum:]\+\.-]+):/)
+if($mime_mode)
+{
+	$mime_types{$opt_mime} = 1;
+}
+elsif($Files[0] =~ /^([[:alnum:]\+\.-]+):/)
 {
 	if(scalar @Files > 1) { die $usagetext; }
 	$uri = $Files[0];
@@ -306,8 +318,16 @@ $slist_system_default_app_checkbox_colum_index = 3;
 $slist_app_index_colum_index = 4;
 $input_cmd = new Gtk2::Entry();
 $input_cmd_autocompletion = new Gtk2::EntryCompletion();
-$btn_open = Gtk2::Button->new_from_stock('gtk-open');
-$btn_open_keep = Gtk2::Button->new_from_stock('gtk-open');
+if($mime_mode)
+{
+	$btn_save_close = Gtk2::Button->new_from_stock('gtk-save');
+	$btn_save = Gtk2::Button->new_from_stock('gtk-save');
+}
+else
+{
+	$btn_open = Gtk2::Button->new_from_stock('gtk-open');
+	$btn_open_keep = Gtk2::Button->new_from_stock('gtk-open');
+}
 $btn_cncl = Gtk2::Button->new_from_stock('gtk-cancel');
 $btn_edit = Gtk2::Button->new_from_stock('gtk-edit');
 
@@ -321,18 +341,19 @@ $cntr1->pack_start($mime_type_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($canon_mime_type_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($directory_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($scrwin, TRUE, TRUE, 0);
-$cntr1->pack_start($input_cmd, FALSE, TRUE, 0);
+# the command line is for starting a custom application, which a MIME type has no use of
+$cntr1->pack_start($input_cmd, FALSE, TRUE, 0) if not $mime_mode;
 #$cntr1->pack_start($cntr2, FALSE, TRUE, 0);
 $cntr1->pack_start($cntr3, FALSE, TRUE, 0);
 $scrwin->add($slist);
 $cntr3->pack_start($cntr3a, TRUE, TRUE, 0);
-$cntr3a->pack_start($btn_open, TRUE, FALSE, 0);
-$cntr3a->pack_start($btn_open_keep, TRUE, FALSE, 0);
+$cntr3a->pack_start($_, TRUE, FALSE, 0) for ($mime_mode ? ($btn_save_close, $btn_save) : ($btn_open, $btn_open_keep));
 $cntr3a->pack_start($btn_cncl, TRUE, FALSE, 0);
 $cntr3->pack_start($btn_edit, FALSE, FALSE, 0);
 
 
 ## Setup Widgets
+$main_window_title = "Applications of $opt_mime" if $mime_mode;
 $window->set_title($main_window_title);
 $window->set_default_size($win_w, $win_h);
 $window->move(($Screen->get_width()-$win_w)/2, ($Screen->get_height()-$win_h)/2);
@@ -341,19 +362,22 @@ $window->signal_connect('destroy' => \&main_quit);
 $window->signal_connect('delete-event' => \&main_quit);
 $window->signal_connect('configure-event' => \&main_window_configure);
 add_key_binding($window, 'Escape', \&main_quit);
-add_key_binding($window, 'Return', \&btnclk_open);
-add_key_binding($window, 'KP_Enter', \&btnclk_open);
+add_key_binding($window, 'Return', $mime_mode ? \&btnclk_save_close : \&btnclk_open);
+add_key_binding($window, 'KP_Enter', $mime_mode ? \&btnclk_save_close : \&btnclk_open);
 $window->set_focus($slist);
 
-$input_cmd->set_completion($input_cmd_autocompletion);
-$input_cmd->signal_connect('changed', \&custom_cmd_changed);
+if(not $mime_mode)
+{
+	$input_cmd->set_completion($input_cmd_autocompletion);
+	$input_cmd->signal_connect('changed', \&custom_cmd_changed);
+}
 
 if(defined $uri)
 {
 	$basename_row->intro_text("URL:");
 	$basename_row->label_markup(pango_bold($uri));
 }
-else
+elsif(not $mime_mode)
 {
 	my %dirs = map {dirname($_)=>1} grep {/^\// and ! -d} @Files;
 	if(scalar keys %dirs == 1)
@@ -420,8 +444,12 @@ $slist->set_rules_hint(TRUE);
 	$label_column->set_expand(TRUE);
 }
 $slist->get_selection->set_mode('multiple');
-$slist->get_selection->signal_connect('changed', \&click_list);
-$slist->signal_connect('row-activated', \&dblclk_list);
+if(not $mime_mode)
+{
+	# nothing is started in the mode of managing a MIME type
+	$slist->get_selection->signal_connect('changed', \&click_list);
+	$slist->signal_connect('row-activated', \&dblclk_list);
+}
 $slist->signal_connect('button-press-event', \&list_button_press);
 set_list_app_items($slist, @apps);
 # a drag-and-drop move is an insertion of the new row, then a deletion of the old one
@@ -451,21 +479,31 @@ $app_menu->show_all;
 # the .desktop file of the application which the menu was popped up for
 $app_menu_file = undef;
 
-$btn_open->signal_connect('clicked' => \&btnclk_open);
+if($mime_mode)
 {
-	# same label as the Open button has, with a subtitle
-	my $stock = Gtk2::Stock->lookup('gtk-open');
-	my $open_text = defined $stock ? $stock->{'label'} : '_Open';
-	$open_text =~ s/_//g;
-	set_stock_button_markup($btn_open_keep,
-		Glib::Markup::escape_text($open_text).$LF.'<small>'.Glib::Markup::escape_text("application chooser stays open").'</small>');
+	set_stock_button_label($btn_save_close, 'Save & Close');
+	$btn_save_close->signal_connect('clicked' => \&btnclk_save_close);
+	$btn_save->signal_connect('clicked' => \&btnclk_save);
 }
-$btn_open_keep->signal_connect('clicked' => \&btnclk_open_keep);
+else
+{
+	$btn_open->signal_connect('clicked' => \&btnclk_open);
+	{
+		# same label as the Open button has, with a subtitle
+		my $stock = Gtk2::Stock->lookup('gtk-open');
+		my $open_text = defined $stock ? $stock->{'label'} : '_Open';
+		$open_text =~ s/_//g;
+		set_stock_button_markup($btn_open_keep,
+			Glib::Markup::escape_text($open_text).$LF.'<small>'.Glib::Markup::escape_text("application chooser stays open").'</small>');
+	}
+	$btn_open_keep->signal_connect('clicked' => \&btnclk_open_keep);
+}
 $btn_cncl->signal_connect('clicked' => \&main_quit);
 set_stock_button_label($btn_edit, '');
 $btn_edit->set_tooltip_text("Open MIME Applications config file(s)");
 $btn_edit->signal_connect('clicked' => \&btnclk_edit);
 
+if(not $mime_mode)
 {
 	# fill input_cmd_autocompletion
 	my $store = Gtk2::ListStore->new(Glib::String::);
@@ -501,6 +539,7 @@ $SIG{'CHLD'} = sub {
 
 ## Begin
 $window->show_all();
+if($basename_row->label->get_text eq '') { $basename_row->container->hide; }
 if($directory_row->label->get_text eq '') { $directory_row->container->hide; }
 if($canon_mime_type_row->label->get_text eq '') { $canon_mime_type_row->container->hide; }
 Gtk2->main();
@@ -1052,6 +1091,33 @@ sub save_system_default_app
 	load_default_apps_config();
 }
 
+sub save_system_default_apps
+{
+	# set or remove the system-wide default apps whose checkbox differs from the settings files
+	my @changes;
+	for my $slist_index (0 .. $#{$slist->{'data'}})
+	{
+		my $app = app_at($slist_index);
+		next if not defined $app;
+		my $ticked = $slist->{'data'}->[$slist_index]->[$slist_system_default_app_checkbox_colum_index] ? 1 : 0;
+		my $saved = scalar @{$Default_Files{'system'}->{desktop_file_id($app)} || []} ? 1 : 0;
+		push @changes, [$slist_index, $ticked] if $ticked != $saved;
+	}
+	save_system_default_app(@$_) for @changes;
+}
+
+sub save_changes
+{
+	# save the checkboxes and the order of the rows; false (and an error message) if it failed
+	my $saved = eval { save_user_default_apps(); save_system_default_apps(); 1 };
+	my $error = $@;
+	# what was written before a failure is on the disk
+	eval { load_default_apps_config(); 1 } if not $saved;
+	return 1 if $saved;
+	error_message("Could not save the settings.", $error);
+	return 0;
+}
+
 sub checkbox_editable
 {
 	my ($which, $app_n, $is_ticked) = @_;
@@ -1061,6 +1127,8 @@ sub checkbox_editable
 	# to untick it, it is to be removed from all the files which set it
 	my $name = desktop_file_id($apps[$app_n]);
 	my @files = @{$Default_Files{$which}->{$name} || []};
+	# a change which is not saved yet is taken back by unticking it again
+	return defined layer_target($which) ? 1 : 0 if $mime_mode and not @files;
 	return (@files and not grep {!path_writable($_)} @files) ? 1 : 0;
 }
 
@@ -1124,7 +1192,8 @@ sub list_tooltip
 
 sub list_rows_reordered
 {
-	return if $list_reorder_pending or $list_refreshing or not defined $default_mime_type;
+	# the order of the rows is saved on demand in the mode of managing a MIME type
+	return if $mime_mode or $list_reorder_pending or $list_refreshing or not defined $default_mime_type;
 	$list_reorder_pending = 1;
 	# let the drag-and-drop finish (insertion of the new row and deletion of the old one)
 	Glib::Idle->add(sub {
@@ -1160,9 +1229,17 @@ sub toggle_default_app_checkbox
 	if(defined $app and defined $default_mime_type
 		and checkbox_editable($which, $slist->{'data'}->[$slist_index]->[$slist_app_index_colum_index], !$is_ticked))
 	{
-		eval { $which eq 'system' ? save_system_default_app($slist_index, $is_ticked) : save_user_default_apps(); 1 };
-		$done = !$@;
-		warn $@ if $@;
+		if($mime_mode)
+		{
+			# the checkbox keeps its value, which is saved by the Save buttons
+			$done = 1;
+		}
+		else
+		{
+			eval { $which eq 'system' ? save_system_default_app($slist_index, $is_ticked) : save_user_default_apps(); 1 };
+			$done = !$@;
+			warn $@ if $@;
+		}
 	}
 	if(!$done)
 	{
@@ -1319,6 +1396,16 @@ sub btnclk_open_keep
 {
 	# the same as Open, but the window stays
 	open_selected(1);
+}
+
+sub btnclk_save
+{
+	save_changes();
+}
+
+sub btnclk_save_close
+{
+	main_quit() if save_changes();
 }
 
 sub dblclk_list
@@ -1559,6 +1646,8 @@ sub set_list_app_items
 	}
 	
 	$slist->select($select_index_by_default || 0);
+	# a custom application is chosen to open a file with: there is none in the mode of managing a MIME type
+	return if $mime_mode;
 	push @$slist_data, [Gtk2::Button->new->render_icon('gtk-add', 'button'), '<big>'."Custom application...".'</big>', FALSE, FALSE, -1];
 }
 
