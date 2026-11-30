@@ -448,9 +448,13 @@ $slist->set_rules_hint(TRUE);
 	$label_column->set_expand(TRUE);
 }
 $slist->get_selection->set_mode('multiple');
-if(not $mime_mode)
+if($mime_mode)
 {
-	# nothing is started in the mode of managing a MIME type
+	# there is no file to open in the mode of managing a MIME type: the application is started alone
+	$slist->signal_connect('row-activated', \&dblclk_list_run);
+}
+else
+{
 	$slist->get_selection->signal_connect('changed', \&click_list);
 	$slist->signal_connect('row-activated', \&dblclk_list);
 }
@@ -495,11 +499,17 @@ $slist->signal_connect('query-tooltip', \&list_tooltip);
 
 # context menu of an application row
 $app_menu = Gtk2::Menu->new;
+$app_menu_run = Gtk2::ImageMenuItem->new_with_mnemonic('_Start empty');
+$app_menu_run->set_image(Gtk2::Image->new_from_stock('gtk-execute', 'menu'));
+$app_menu_run->set_tooltip_text("Start the application without any file or URL");
+$app_menu_run->signal_connect('activate' => \&run_menu_app_without_file);
+$app_menu->append($app_menu_run);
 $app_menu_edit = Gtk2::ImageMenuItem->new_from_stock('gtk-edit', undef);
 $app_menu_edit->signal_connect('activate' => \&edit_app_desktop_file);
 $app_menu->append($app_menu_edit);
 $app_menu->show_all;
-# the .desktop file of the application which the menu was popped up for
+# the application (and its .desktop file) which the menu was popped up for
+$app_menu_app = undef;
 $app_menu_file = undef;
 
 if($mime_mode)
@@ -1398,10 +1408,19 @@ sub try_run
 	}
 	elsif($pid == 0)
 	{
+		# no file: the application gets no argument for it
+		my @args = defined $filepath ? ($filepath) : ();
 		if(defined $selected_app) {
-			$selected_app->exec($filepath);
+			if(not @args)
+			{
+				# File::DesktopEntry would leave an empty argument for a %f or %u
+				my $exec = $selected_app->get('Exec');
+				(my $exec_without_files = $exec) =~ s/(?<!\S)%[fFuUdD](?!\S)\s*//g;
+				$selected_app->set('Exec', $exec_without_files) if $exec_without_files ne $exec;
+			}
+			$selected_app->exec(@args);
 		} else {
-			exec($exe, $filepath);
+			exec($exe, @args);
 		}
 		exit 127;
 	}
@@ -1418,7 +1437,7 @@ sub try_run
 
 sub try_run_apps
 {
-	# start all the applications in parallel, each of them with each of the paths;
+	# start all the applications in parallel, each of them with each of the paths (an undef path is no file at all);
 	# $runs is a list of [$selected_app, $exe] pairs, see try_run();
 	# unless $keep_open, the window is hidden and the program quits when all the applications are finished
 	my ($keep_open, $runs, @paths) = @_;
@@ -1569,6 +1588,28 @@ sub dblclk_list
 	open_selected(($state and ($state & 'shift-mask')) ? 1 : 0);
 }
 
+sub run_app_without_file
+{
+	# start an application without any file; this window stays open
+	my ($app) = @_;
+	return if not defined $app;
+	try_run_apps(1, [[$app, undef]], undef);
+}
+
+sub dblclk_list_run
+{
+	# in the mode of managing a MIME type: start the application of the double-clicked row, without any file
+	my ($lst, $tpath, $tvcol) = @_;
+	# a double-click on a checkbox is not meant for starting the application
+	return if defined $tvcol and defined {'is_default' => 1, 'is_default_system' => 1}->{$tvcol->get_title};
+	run_app_without_file(app_at(($tpath->get_indices)[0]));
+}
+
+sub run_menu_app_without_file
+{
+	run_app_without_file($app_menu_app);
+}
+
 sub list_button_press
 {
 	my ($widget, $event) = @_;
@@ -1587,6 +1628,7 @@ sub list_button_press
 		$selection->unselect_all;
 		$selection->select_path($path);
 	}
+	$app_menu_app = $app;
 	$app_menu_file = $app->{'file'};
 	# the path as a tooltip, so it is visible which file is going to be opened
 	$app_menu_edit->set_tooltip_text($app_menu_file);
