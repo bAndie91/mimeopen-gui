@@ -1,0 +1,15 @@
+<action>
+	<icon>gtk-open</icon>
+	<name>MIME Open</name>
+	<unique-id>656759a2-8f71-442b-9b93-8a5971e83097</unique-id>
+	<command>mimeopen-gui %F</command>
+	<description />
+	<range></range>
+	<patterns>*</patterns>
+	<directories/>
+	<text-files/>
+	<image-files/>
+	<audio-files/>
+	<video-files/>
+	<other-files/>
+</action>

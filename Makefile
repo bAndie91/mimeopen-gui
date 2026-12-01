@@ -28,3 +28,17 @@ uninstall:
 	[ ! -e $(PREFIX)/share/doc/mimeopen-gui/LICENSE ] || $(INSTALL_WRAPPER) rm $(PREFIX)/share/doc/mimeopen-gui/LICENSE
 	[ ! -e $(PREFIX)/share/doc/mimeopen-gui/ ] || $(INSTALL_WRAPPER) rmdir $(PREFIX)/share/doc/mimeopen-gui/
 .PHONY: uninstall
+
+
+
+THUNAR_UCA_CONFIG_FILE = $(HOME)/.config/Thunar/uca.xml
+THUNAR_CUSTOM_ACTION_FILE = thunar-custom-actions/mimeopen.xml
+
+.PHONY: install-thunar-custom-action
+install-thunar-custom-action:
+	type mimeopen-gui
+	$(MAKE) $(THUNAR_UCA_CONFIG_FILE)
+
+$(THUNAR_UCA_CONFIG_FILE): $(THUNAR_CUSTOM_ACTION_FILE)
+	xmlinsert $(THUNAR_UCA_CONFIG_FILE) /actions unique-id < $<
+
