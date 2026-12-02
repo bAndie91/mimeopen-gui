@@ -34,10 +34,8 @@ $gutter_width = 7;
 $gutter_bar_width = 3;
 # the size of the icons in the list of the MIME types, which has hundreds of rows
 $mime_icon_size = 16;
-# the background of a label which does something when it is clicked (see LabelRow::make_active()), while the pointer is over it
-$active_label_color = '#fff59d';
-# the name of the way to the applications of a MIME type: the buttons and menu items of the list of the MIME types, and of the
-# MIME type labels of the file opener, which open the MIME type in the --mime mode
+# the name of the way to the applications of a MIME type: the buttons and menu items of the list of the MIME types, which open the
+# MIME type in the --mime mode
 $associated_applications_text = "Applications…";
 # what the second Open button, and the menu item which does the same for one row, say of the window
 $stays_open_text = "This window stays open";
@@ -391,9 +389,10 @@ $window->add($cntr0v);
 $cntr0v->pack_start($cntr0h, TRUE, TRUE, 4);
 $cntr0h->pack_start($cntr1, TRUE, TRUE, 4);
 $cntr1->pack_start($basename_row->container, FALSE, TRUE, 0);
+# the description is the heading of the MIME type rows below it
+$cntr1->pack_start($description_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($mime_type_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($canon_mime_type_row->container, FALSE, TRUE, 0);
-$cntr1->pack_start($description_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($aliases_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($parents_row->container, FALSE, TRUE, 0);
 $cntr1->pack_start($directory_row->container, FALSE, TRUE, 0);
@@ -453,9 +452,9 @@ elsif($file_mode)
 		my ($dir) = keys %dirs;
 		my $full_dir = $dir;
 		$dir =~ s/^$ENV{HOME}\//~\//;
-		$directory_row->label_markup(pango_bold($dir));
 		# it is opened as a file is: with the application chooser, in a window of its own
-		$directory_row->make_active(sub { try_run_apps(1, [[undef, $MIMEOPEN_COMMAND]], $full_dir); }, '_Open', 'gtk-open');
+		$directory_row->label_markup(link_markup($full_dir, $dir, "Open the directory with an application"));
+		connect_links($directory_row->label, sub { try_run_apps(1, [[undef, $MIMEOPEN_COMMAND]], $_[0]); });
 	}
 	$basename_row->intro_text(sprintf "File%s:", scalar(@Files) > 1 ? 's' : '');
 	my $label_markup = join "\n", map { (scalar(@Files) > 1 ? "• " : "") . pango_bold(basename($_)); } @Files;
@@ -471,34 +470,40 @@ if($list_mode)
 elsif(scalar @mime_types == 1)
 {
 	$mime_type_row->intro_text("MIME type:");
-	$mime_type_row->label_markup(pango_italic($mime_types[0]));
-	# the applications of a MIME type are managed in a window of its own (--mime), unless this is the window of it
-	$mime_type_row->make_active(sub { open_mime_types(1, $mime_types[0]); }, "_$associated_applications_text", 'gtk-properties') if $file_mode;
+	if($file_mode)
+	{
+		# the applications of a MIME type are managed in a window of its own (--mime), which its link opens
+		$mime_type_row->label_markup(mime_type_link($mime_types[0]));
+		connect_mime_type_links($mime_type_row->label);
+	}
+	else
+	{
+		# this is the window of the MIME type
+		$mime_type_row->label_markup(pango_italic($mime_types[0]));
+	}
 	my $canon_mime_type = mimetype_canon $mime_types[0];
 	if($mime_types[0] ne $canon_mime_type)
 	{
 		$canon_mime_type_row->intro_text("Canonical MIME type:");
-		$canon_mime_type_row->label_markup(pango_italic($canon_mime_type));
-		$canon_mime_type_row->make_active(sub { open_mime_types(1, $canon_mime_type); }, "_$associated_applications_text", 'gtk-properties');
+		$canon_mime_type_row->label_markup(mime_type_link($canon_mime_type));
+		connect_mime_type_links($canon_mime_type_row->label);
 	}
 	if($mime_mode)
 	{
 		# the types which this one is related to: its aliases (it has some if it is not an alias itself), and the types which it
-		# inherits from: the applications of them are listed with its own (mime_applications_all() of the library: of the direct parents,
-		# which are the ones of the subclasses files, and text/plain and application/octet-stream by the rules of the specification)
+		# inherits from (mimetype_isa() of the library: the direct parents, which are the ones of the subclasses files, and text/plain
+		# and application/octet-stream by the rules of the specification). The applications of the parents are not listed here:
+		# a parent is opened in a window of its own, from its row
 		my @aliases = $mime_types[0] eq $canon_mime_type ? mime_aliases_of($canon_mime_type) : ();
 		my %seen = ($canon_mime_type => 1);
 		my @parents = grep {not $seen{$_}++} map {mimetype_canon($_)} mimetype_isa($mime_types[0]);
 		show_related_types($aliases_row, scalar(@aliases) == 1 ? "Alias:" : "Aliases:", @aliases);
 		show_related_types($parents_row, "Inherits from:", @parents);
-		# what the MIME type is, for the one which this window is of (an alias has no description of its own: its canonical type has)
+		# what the MIME type is, for the one which this window is of (an alias has no description of its own: its canonical type has):
+		# it is the heading of the MIME type rows
 		my $description = mime_type_description($mime_types[0]);
 		$description = mime_type_description($canon_mime_type) if not defined $description;
-		if(defined $description)
-		{
-			$description_row->intro_text("Description:");
-			$description_row->label_text($description);
-		}
+		$description_row->label_markup('<big>' . pango_bold($description) . '</big>') if defined $description;
 	}
 }
 else
@@ -509,18 +514,48 @@ else
 	for my $mime_type (@mime_types)
 	{
 		my $canon_mime_type = mimetype_canon $mime_type;
-		my $markup = pango_italic($mime_type);
-		$markup .= ' (canonical: ' . pango_italic($canon_mime_type) . ')' if $canon_mime_type ne $mime_type;
+		# the MIME types are links, which open them (--mime). A button takes the clicks on its whole area, also the ones on the links of
+		# its label, so the label is beside the checkbox and not in it, and a click on it does nothing else than follow a link. The
+		# rest of the line (it takes all the width which is left) toggles the checkbox, so the area of the click is larger than the
+		# checkbox itself; it is highlighted while the pointer is over it, the way the checkbox is.
+		my $markup = mime_type_link($mime_type);
+		$markup .= ' (canonical: ' . mime_type_link($canon_mime_type) . ')' if $canon_mime_type ne $mime_type;
 		my $label = Gtk2::Label->new;
 		$label->set_markup($markup);
 		$label->set_alignment(0, 0.5);
+		$label->set_padding(4, 0);
+		connect_mime_type_links($label);
 		my $button = Gtk2::CheckButton->new;
-		$button->add($label);
 		$button->set_active(TRUE);
 		$button->signal_connect('toggled' => \&mime_type_toggled, $mime_type);
 		$Mime_Type_Button{$mime_type} = $button;
-		make_mime_type_button_active($button, $label, $markup, $mime_type) if $file_mode;
-		$mime_type_box->pack_start($button, FALSE, FALSE, 0);
+		# a checkbox which can not be changed (see update_mime_type_buttons()) stays as it is, and is not highlighted
+		my $toggle_area = Gtk2::EventBox->new;
+		$toggle_area->add_events(['enter-notify-mask', 'leave-notify-mask']);
+		$toggle_area->signal_connect('button-press-event' => sub {
+			my ($widget, $event) = @_;
+			return FALSE if $event->type ne 'button-press' or $event->button != 1;
+			$button->set_active($button->get_active ? FALSE : TRUE) if $button->get('sensitive');
+			return TRUE;
+		});
+		$toggle_area->signal_connect('enter-notify-event' => sub {
+			if($button->get('sensitive'))
+			{
+				$toggle_area->modify_bg('normal', $button->get_style->bg('prelight'));
+				$button->set_state('prelight');
+			}
+			return FALSE;
+		});
+		$toggle_area->signal_connect('leave-notify-event' => sub {
+			$toggle_area->modify_bg('normal', undef);
+			$button->set_state('normal') if $button->get('sensitive');
+			return FALSE;
+		});
+		my $line = Gtk2::HBox->new(FALSE, 0);
+		$line->pack_start($button, FALSE, FALSE, 0);
+		$line->pack_start($label, FALSE, FALSE, 0);
+		$line->pack_start($toggle_area, TRUE, TRUE, 0);
+		$mime_type_box->pack_start($line, FALSE, FALSE, 0);
 	}
 	$mime_type_row->set_content($mime_type_box);
 }
@@ -629,15 +664,6 @@ else
 $app_menu_edit->signal_connect('activate' => $list_mode ? \&edit_mime_type_files : \&edit_app_desktop_file);
 $app_menu->append($app_menu_edit);
 $app_menu->show_all;
-# context menu of the checkbox of a MIME type (above the list of the applications): the item which the label of a single MIME type has
-$mime_type_menu = Gtk2::Menu->new;
-$mime_type_menu_edit = Gtk2::ImageMenuItem->new_with_mnemonic("_$associated_applications_text");
-$mime_type_menu_edit->set_image(Gtk2::Image->new_from_stock('gtk-properties', 'menu'));
-$mime_type_menu_edit->signal_connect('activate' => sub { open_mime_types(1, $mime_type_menu_type) if defined $mime_type_menu_type; });
-$mime_type_menu->append($mime_type_menu_edit);
-$mime_type_menu->show_all;
-# the MIME type which the menu was popped up for
-$mime_type_menu_type = undef;
 # the application (and its .desktop file) which the menu was popped up for
 $app_menu_app = undef;
 $app_menu_file = undef;
@@ -683,8 +709,21 @@ $btn_cncl->signal_connect('clicked' => \&main_quit);
 if(not $list_mode)
 {
 	set_stock_button_label($btn_edit, '');
-	$btn_edit->set_tooltip_text("Open MIME Applications config file(s)");
-	$btn_edit->signal_connect('clicked' => \&btnclk_edit);
+	if($mime_mode)
+	{
+		# the MIME type is what this window is of: its definition is what there is to edit (an alias is defined by the file of its
+		# canonical type). No file defines the types which only applications claim (x-scheme-handler/*), nothing to open then.
+		@mime_definition_files = mime_type_definition_files($mime_types[0], mimetype_canon($mime_types[0]));
+		$btn_edit->set_sensitive(@mime_definition_files ? TRUE : FALSE);
+		$btn_edit->set_tooltip_text(@mime_definition_files ? "Open the file(s) which define the MIME type:\n" . join("\n", @mime_definition_files)
+			: "No source file of the MIME type database defines it");
+		$btn_edit->signal_connect('clicked' => \&btnclk_edit_mime_definition);
+	}
+	else
+	{
+		$btn_edit->set_tooltip_text("Open MIME Applications config file(s)");
+		$btn_edit->signal_connect('clicked' => \&btnclk_edit);
+	}
 }
 
 if($file_mode)
@@ -1833,6 +1872,12 @@ sub btnclk_edit
 	try_run_apps(1, [[undef, $MIMEOPEN_COMMAND]], @files);
 }
 
+sub btnclk_edit_mime_definition
+{
+	# the files which define the MIME type of this window, opened the same way; this window stays open
+	try_run_apps(1, [[undef, $MIMEOPEN_COMMAND]], @mime_definition_files) if @mime_definition_files;
+}
+
 sub main_quit
 {
 	Gtk2->main_quit;
@@ -2034,7 +2079,9 @@ sub collect_apps
 	for my $mime_type (@active_mime_types)
 	{
 		my $canon_mime_type = mimetype_canon $mime_type;
-		my @canonical_apps = mime_applications_all($mime_type);
+		# a file can be opened with the applications of the MIME types its type inherits from; the associations of a MIME type
+		# are its own only (the ones of a parent are managed in the window of the parent)
+		my @canonical_apps = $mime_mode ? mime_applications($mime_type) : mime_applications_all($mime_type);
 		map {$_->{'mime_type'} = $canon_mime_type if defined $_} @canonical_apps;
 		push @all_canonical_apps, @canonical_apps;
 		
@@ -2181,6 +2228,21 @@ sub mime_package_files
 	return sort {((basename($a) eq 'Override.xml') ? 0 : 1) <=> ((basename($b) eq 'Override.xml') ? 0 : 1) or $a cmp $b} bsd_glob("$dir/packages/*.xml");
 }
 
+sub mime_type_definition_files
+{
+	# the source files (see mime_package_files()) which define any of the MIME types, the ones of the most precedent directory first
+	my %wanted = map {$_ => 1} @_;
+	my @files;
+	for my $dir (mime_dirs())
+	{
+		for my $file (mime_package_files($dir))
+		{
+			push @files, $file if grep {$wanted{$_}} mime_types_of_package($file);
+		}
+	}
+	return @files;
+}
+
 sub mime_types_of_package
 {
 	# the MIME types which a source file defines: the ones it has a <mime-type> element of
@@ -2237,12 +2299,12 @@ sub mime_aliases_of
 
 sub show_related_types
 {
-	# a row of the header which lists MIME types, each on a line of its own: the applications associated with it are opened in the
-	# --mime mode, by its popup menu. No types, no row.
+	# a row of the header which lists MIME types, each on a line of its own, as a link which opens it in the --mime mode.
+	# No types, no row.
 	my ($row, $intro, @types) = @_;
 	return if not @types;
 	$row->intro_text($intro);
-	$row->set_items(map {my $type = $_; [pango_italic($type), sub { open_mime_types(1, $type); }, "_$associated_applications_text", 'gtk-properties']} @types);
+	connect_mime_type_links($_) for $row->set_items(map {mime_type_link($_)} @types);
 }
 
 sub xml_unescape
@@ -2532,22 +2594,39 @@ sub setup_mime_tree
 	$filter_entry->signal_connect('changed' => \&mime_filter_changed);
 }
 
-sub make_mime_type_button_active
+sub link_markup
 {
-	# the checkbox of a MIME type above the list of the applications: it does something when it is right clicked, a menu pops up with
-	# the item which opens the MIME type (--mime), so its label is highlighted while the pointer is over the checkbox. The label is
-	# no selectable text, so the highlight is the background of its markup (changing the markup of a selectable label would drop the selection).
-	my ($button, $label, $markup, $mime_type) = @_;
-	my $highlighted = sprintf('<span foreground="black" background="%s">%s</span>', $active_label_color, $markup);
-	$button->signal_connect('enter-notify-event' => sub { $label->set_markup($highlighted); return FALSE; });
-	$button->signal_connect('leave-notify-event' => sub { $label->set_markup($markup); return FALSE; });
-	$button->signal_connect('button-press-event' => sub {
-		my ($widget, $event) = @_;
-		return FALSE if $event->type ne 'button-press' or $event->button != 3;
-		$mime_type_menu_type = $mime_type;
-		$mime_type_menu->popup(undef, undef, undef, undef, $event->button, $event->time);
+	# the markup of a link, which the toolkit draws the way it draws links (color, underline), so it is seen that it is no plain text.
+	# The address is what the menu item of the link which copies the address gets, and the tooltip tells what a click does.
+	my ($address, $text, $tooltip) = @_;
+	return sprintf('<a href="%s" title="%s">%s</a>', map {Glib::Markup::escape_text($_)} ($address, $tooltip, $text));
+}
+
+sub connect_links
+{
+	# a click on a link of link_markup() in the label calls $on_click with its address. The signal is handled here, as the toolkit
+	# would try to open the address otherwise.
+	my ($label, $on_click) = @_;
+	$label->signal_connect('activate-link' => sub {
+		my ($widget, $address) = @_;
+		$on_click->($address);
 		return TRUE;
 	});
+}
+
+sub mime_type_link
+{
+	# the markup of a MIME type as a link: its address is the MIME type itself
+	my ($type) = @_;
+	return link_markup($type, $type, "Applications associated with $type");
+}
+
+sub connect_mime_type_links
+{
+	# a click on a link of mime_type_link() in the label opens its MIME type in the --mime mode, in a window of its own while this
+	# window stays open
+	my ($label) = @_;
+	connect_links($label, sub { open_mime_types(1, $_[0]); });
 }
 
 sub open_mime_types
@@ -2633,8 +2712,6 @@ sub new {
 		intro => new Gtk2::Label(),
 		scroller => new Gtk2::ScrolledWindow(),
 		label => new Gtk2::Label(),
-		# the box of the label, which is highlighted if the label does something (see make_active())
-		labelbox => new Gtk2::EventBox(),
 	}, $class;
 	$self->init();
 	return $self;
@@ -2647,10 +2724,9 @@ sub init {
 	$self->{label}->set_selectable(TRUE);
 	$self->{container}->pack_start($self->{intro}, FALSE, TRUE, 0);
 	$self->{container}->pack_start($self->{scroller}, TRUE, TRUE, 0);
-	$self->{labelbox}->add($self->{label});
 	# the box is as wide as the label, not as the scroller is
 	my $box = $self->{box} = new Gtk2::HBox();
-	$box->pack_start($self->{labelbox}, FALSE, FALSE, 0);
+	$box->pack_start($self->{label}, FALSE, FALSE, 0);
 	$self->{scroller}->add_with_viewport($box);
 	$self->{scroller}->set_policy('never', 'never');
 	$self->{scroller}->get_children->set_shadow_type('none');
@@ -2658,64 +2734,28 @@ sub init {
 	$self->{scroller}->get_children->signal_connect('scroll-event' => \&scroll_viewport);
 }
 
-sub make_active
-{
-	# the label does something: see make_label_active()
-	my ($self, @active) = @_;
-	make_label_active($self->{labelbox}, $self->{label}, @active);
-}
-
-sub make_label_active
-{
-	# the label (in its box) does something: $on_activate is called by the item (with the text and the stock icon given) which its popup
-	# menu (the one of a selectable label, with Copy in it) gets, and the label is highlighted while the pointer is over it, so it is
-	# seen that it is no plain text
-	my ($box, $label, $on_activate, $item_text, $item_stock) = @_;
-	$box->add_events(['enter-notify-mask', 'leave-notify-mask']);
-	$box->signal_connect('enter-notify-event' => sub {
-		$box->modify_bg('normal', Gtk2::Gdk::Color->parse($main::active_label_color));
-		$label->modify_fg('normal', Gtk2::Gdk::Color->parse('black'));
-		return FALSE;
-	});
-	$box->signal_connect('leave-notify-event' => sub {
-		$box->modify_bg('normal', undef);
-		$label->modify_fg('normal', undef);
-		return FALSE;
-	});
-	$label->signal_connect('populate-popup' => sub {
-		my ($widget, $menu) = @_;
-		my $item = Gtk2::ImageMenuItem->new_with_mnemonic($item_text);
-		$item->set_image(Gtk2::Image->new_from_stock($item_stock, 'menu'));
-		$item->signal_connect('activate' => $on_activate);
-		$menu->append(Gtk2::SeparatorMenuItem->new);
-		$menu->append($item);
-		$menu->show_all;
-	});
-}
-
 sub set_items
 {
-	# a line for each of the items instead of the label: $items are [markup, @active] lists, each of them has a label of its own,
-	# which does something (see make_label_active())
+	# a line for each of the items (markups) instead of the label, each of them has a label of its own (selectable text): the labels
+	# are returned, to be given what their markup needs
 	my ($self, @items) = @_;
 	my $lines = new Gtk2::VBox(FALSE, 0);
-	for my $item (@items)
+	my @labels;
+	for my $markup (@items)
 	{
-		my ($markup, @active) = @$item;
 		my $label = new Gtk2::Label();
 		$label->set_alignment(0, 0);
 		$label->set_selectable(TRUE);
 		$label->set_markup($markup);
-		my $labelbox = new Gtk2::EventBox();
-		$labelbox->add($label);
-		make_label_active($labelbox, $label, @active);
+		push @labels, $label;
 		my $line = new Gtk2::HBox();
-		$line->pack_start($labelbox, FALSE, FALSE, 0);
+		$line->pack_start($label, FALSE, FALSE, 0);
 		$lines->pack_start($line, FALSE, FALSE, 0);
 	}
-	$self->{box}->remove($self->{labelbox});
+	$self->{box}->remove($self->{label});
 	$self->{box}->pack_start($lines, FALSE, FALSE, 0);
 	$self->{has_items} = scalar @items;
+	return @labels;
 }
 
 sub hide_if_empty
