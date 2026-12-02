@@ -3,6 +3,18 @@ Graphical "Open with..." application chooser for Freedesktop compatible environm
 
 ## Screenshots
 
+![file opener mode](img/opener-mode-1.jpg)
+
+![open a file with multiple applications at once](img/opener-mode-multi-select.jpg)
+
+![open multiple files](img/opener-mode-multi-files.jpg)
+
+![MIME type view](img/mime-mode-clean.jpg)
+
+![MIME type view - unsaved changes](img/mime-mode-changes.jpg)
+
+![list all MIME types view](img/list-mode.jpg)
+
 ![screenshot 1](img/screenshot-1.jpg)
 
 ## Usage
