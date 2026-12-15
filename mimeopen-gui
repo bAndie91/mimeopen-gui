@@ -307,6 +307,8 @@ if($list_mode)
 else
 {
 	collect_apps();
+	# the changes of the default applications are applied at once when files are opened: this is what the Revert button puts back
+	snapshot_default_settings() if $file_mode;
 }
 
 
@@ -382,7 +384,6 @@ if($mime_mode)
 {
 	$btn_save_close = Gtk2::Button->new_from_stock('gtk-save');
 	$btn_save = Gtk2::Button->new_from_stock('gtk-save');
-	$btn_revert = Gtk2::Button->new_from_stock('gtk-revert-to-saved');
 }
 else
 {
@@ -392,6 +393,9 @@ else
 	$btn_open = Gtk2::Button->new_from_stock($btn_open_stock);
 	$btn_open_keep = Gtk2::Button->new_from_stock($btn_open_stock);
 }
+# it takes the changes of the default applications back: the ones which are not saved yet (--mime), or the ones made since the window
+# was opened (they are applied at once there). The list of the MIME types has no default applications.
+$btn_revert = Gtk2::Button->new_from_stock('gtk-revert-to-saved') if not $list_mode;
 $btn_cncl = Gtk2::Button->new_from_stock('gtk-cancel');
 $btn_edit = Gtk2::Button->new_from_stock('gtk-edit') if not $list_mode;
 
@@ -421,7 +425,7 @@ $cntr1->pack_start($input_cmd, FALSE, TRUE, 0) if $file_mode;
 $cntr1->pack_start($cntr3, FALSE, TRUE, 0);
 $scrwin->add($list_mode ? $mime_tree : $slist);
 $cntr3->pack_start($cntr3a, TRUE, TRUE, 0);
-$cntr3a->pack_start($_, TRUE, FALSE, 0) for ($mime_mode ? ($btn_save_close, $btn_save, $btn_revert) : ($btn_open, $btn_open_keep));
+$cntr3a->pack_start($_, TRUE, FALSE, 0) for ($mime_mode ? ($btn_save_close, $btn_save, $btn_revert) : $list_mode ? ($btn_open, $btn_open_keep) : ($btn_open, $btn_open_keep, $btn_revert));
 $cntr3a->pack_start($btn_cncl, TRUE, FALSE, 0);
 # it opens the mimeapps.list files, which is no use in the list of the MIME types
 $cntr3->pack_start($btn_edit, FALSE, FALSE, 0) if not $list_mode;
@@ -619,27 +623,21 @@ else
 			my ($renderer) = $column->get_cell_renderers;
 			$renderer->signal_connect('toggled', \&toggle_default_app_checkbox, [$which, $mime_type]);
 			$column->set_cell_data_func($renderer, make_checkbox_cell_data_func($which, $mime_type));
-			if($mime_mode)
-			{
-				# the width of one character is kept for the asterisk of a changed checkbox, so the column does not change its width
-				my $mark_renderer = Gtk2::CellRendererText->new;
-				$mark_renderer->set('width-chars' => 1);
-				$column->pack_start($mark_renderer, FALSE);
-				$column->set_cell_data_func($mark_renderer, make_checkbox_mark_data_func($which, $mime_type));
-			}
+			# the width of one character is kept for the asterisk of a changed checkbox, so the column does not change its width
+			my $mark_renderer = Gtk2::CellRendererText->new;
+			$mark_renderer->set('width-chars' => 1);
+			$column->pack_start($mark_renderer, FALSE);
+			$column->set_cell_data_func($mark_renderer, make_checkbox_mark_data_func($which, $mime_type));
 		}
 	}
-	if($mime_mode)
-	{
-		# a gutter at the left of the rows which are rearranged and not saved yet: a column of its own,
-		# the bar itself is drawn over it after the list has drawn the rows (which gives it the exact height of a row)
-		$gutter_column = Gtk2::TreeViewColumn->new;
-		$gutter_column->pack_start(Gtk2::CellRendererText->new, FALSE);
-		$gutter_column->set_sizing('fixed');
-		$gutter_column->set_fixed_width($gutter_width);
-		$slist->insert_column($gutter_column, 0);
-		$slist->signal_connect_after('expose-event' => \&list_draw_gutter);
-	}
+	# a gutter at the left of the rows which are rearranged and not saved yet (--mime), or rearranged since the window was opened: a
+	# column of its own, the bar itself is drawn over it after the list has drawn the rows (which gives it the exact height of a row)
+	$gutter_column = Gtk2::TreeViewColumn->new;
+	$gutter_column->pack_start(Gtk2::CellRendererText->new, FALSE);
+	$gutter_column->set_sizing('fixed');
+	$gutter_column->set_fixed_width($gutter_width);
+	$slist->insert_column($gutter_column, 0);
+	$slist->signal_connect_after('expose-event' => \&list_draw_gutter);
 	# the columns of the MIME types which are checked are visible
 	apply_list_mode();
 	$slist->set_property('has-tooltip', TRUE);
@@ -693,9 +691,6 @@ if($mime_mode)
 	$btn_save_close->signal_connect('clicked' => \&btnclk_save_close);
 	$btn_save->signal_connect('clicked' => \&btnclk_save);
 	$btn_revert->set_tooltip_text("Discard the changes which are not saved yet");
-	$btn_revert->signal_connect('clicked' => \&btnclk_revert);
-	# there is nothing to save or take back yet
-	update_save_buttons();
 }
 else
 {
@@ -719,6 +714,13 @@ else
 		$btn_open_keep->set_tooltip_text("Manage the applications associated with the selected MIME types, a window for each of them");
 	}
 	$btn_open_keep->signal_connect('clicked' => \&btnclk_open_keep);
+	$btn_revert->set_tooltip_text("Put the default applications back as they were when this window was opened") if not $list_mode;
+}
+if(not $list_mode)
+{
+	$btn_revert->signal_connect('clicked' => \&btnclk_revert);
+	# there is nothing to save or take back yet
+	update_save_buttons();
 }
 $btn_cncl->signal_connect('clicked' => \&main_quit);
 if(not $list_mode)
@@ -1209,6 +1211,7 @@ sub load_default_apps_config
 	# what the settings files say of the default applications of the MIME types, in %Default_Config:
 	# {MIME type => {names => {user|system => [desktop file IDs, the most preferred first]},
 	#                files => {user|system => {desktop file ID => [the files which set it]}}}}.
+	# The first one which is loaded of a MIME type is also kept in %Initial_Config, it is the state the window was opened with.
 	for my $mime_type (@_)
 	{
 		my @keys = mime_type_keys($mime_type);
@@ -1227,6 +1230,7 @@ sub load_default_apps_config
 			}
 		}
 		$Default_Config{$mime_type} = \%config;
+		$Initial_Config{$mime_type} //= \%config;
 	}
 }
 
@@ -1243,6 +1247,78 @@ sub config_files
 	# the files of a loaded config which set the application as default in the per-user or the system-wide settings
 	my ($config, $which, $name) = @_;
 	return $config ? @{$config->{'files'}{$which}{$name} || []} : ();
+}
+
+sub baseline_config
+{
+	# what the checkboxes of a MIME type are compared to, to tell the ones which are changed: the settings files (what is saved) in the
+	# --mime mode, where the changes are applied on demand; the settings the window was opened with otherwise, as they are applied at once
+	my ($mime_type) = @_;
+	return $mime_mode ? $Default_Config{$mime_type} : $Initial_Config{$mime_type};
+}
+
+sub snapshot_default_settings
+{
+	# the lists of applications of all the MIME types of this window in all the settings files as they are now, which restore_default_settings()
+	# puts back (the files which do not exist are told as well, so the ones which the changes create can be removed again)
+	%Initial_Names = ();
+	%Initial_File_Existed = ();
+	my %seen;
+	my @keys = grep {!$seen{$_}++} map {mime_type_keys($_)} @mime_types;
+	for my $file (mimeapps_files())
+	{
+		$Initial_File_Existed{$file} = -e $file ? 1 : 0;
+		$Initial_Names{$file}{$_} = [names_in_file($file, $_)] for @keys;
+	}
+}
+
+sub settings_differ_from_start
+{
+	# whether any list of applications of any settings file is not the one it was when the window was opened
+	return $Settings_Changed if defined $Settings_Changed;
+	for my $file (keys %Initial_Names)
+	{
+		for my $key (keys %{$Initial_Names{$file}})
+		{
+			return $Settings_Changed = 1 if join("\0", names_in_file($file, $key)) ne join("\0", @{$Initial_Names{$file}{$key}});
+		}
+	}
+	return $Settings_Changed = 0;
+}
+
+sub file_has_settings
+{
+	# whether a settings file has anything but blank lines and the headers of sections
+	my ($file) = @_;
+	open my $fh, '<', $file or return 1;
+	while(my $line = <$fh>)
+	{
+		return 1 if $line !~ /^\s*(?:\[.*\])?\s*$/;
+	}
+	return 0;
+}
+
+sub restore_default_settings
+{
+	# put the settings of the MIME types back as they were when the window was opened: each list of applications which differs, in any
+	# of the settings files, is written back (a list which was not there is removed), and a file which did not exist then, and has
+	# nothing in it but what the changes left, is removed. The other lines of the files are not touched. The errors are returned.
+	my @errors;
+	for my $file (sort keys %Initial_Names)
+	{
+		for my $key (sort keys %{$Initial_Names{$file}})
+		{
+			my @was = @{$Initial_Names{$file}{$key}};
+			next if join("\0", names_in_file($file, $key)) eq join("\0", @was);
+			# the names are written as they were, without the library adding a suffix to the last one
+			eval { File::MimeInfo::Applications::_write_list($key, @was ? join(';', @was) : undef, $file); 1 } or push @errors, $@;
+		}
+		if(not $Initial_File_Existed{$file} and -f $file and not file_has_settings($file))
+		{
+			unlink $file or push @errors, "Could not remove $file: $!\n";
+		}
+	}
+	return @errors;
 }
 
 sub set_default_names
@@ -1433,27 +1509,34 @@ sub save_changes
 
 sub invalidate_pending
 {
-	# the changes which are not saved yet are to be recalculated and redrawn
+	# the changes which are not saved yet (--mime), or made since the window was opened, are to be recalculated and redrawn
 	$Pending_Changes = undef;
+	$Settings_Changed = undef;
 	update_save_buttons();
 	$slist->queue_draw;
 }
 
 sub unsaved_changes
 {
+	# --mime: a checkbox or the place of an application which is not saved yet. Otherwise: a setting which is not what it was when the window
+	# was opened (the changes are applied at once; the setting of a MIME type which is not checked, or of an application which is not
+	# listed now, is a change as well, which only the settings files tell of).
+	return settings_differ_from_start() if not $mime_mode;
 	return scalar(keys %{pending_changes()}) ? 1 : 0;
 }
 
 sub update_save_buttons
 {
-	# the buttons which save or take back the changes are usable only while there is a change which is not saved yet
+	# the buttons which save or take back the changes are usable only while there is a change: one which is not saved yet (--mime),
+	# or one which was made since the window was opened (it is applied at once, Revert puts it back)
 	my $sensitive = unsaved_changes() ? TRUE : FALSE;
-	$_->set_sensitive($sensitive) for ($btn_save_close, $btn_save, $btn_revert);
+	$_->set_sensitive($sensitive) for ($mime_mode ? ($btn_save_close, $btn_save, $btn_revert) : ($btn_revert));
 }
 
 sub list_draw_gutter
 {
-	# after the list has drawn its rows: a bar in the gutter of each row which is rearranged and not saved yet
+	# after the list has drawn its rows: a bar in the gutter of each row which is rearranged and not saved yet (--mime),
+	# or rearranged since the window was opened
 	my ($widget, $event) = @_;
 	my $window = $widget->get_bin_window;
 	return FALSE if not defined $window or $event->window != $window;
@@ -1470,14 +1553,16 @@ sub list_draw_gutter
 
 sub pending_changes
 {
-	# changes which are not saved yet, as {app index => {MIME type => {user => 1, system => 1, moved => 1}}}:
-	# a checkbox which differs from the settings files, or a ticked application which is not at the same place
-	# among the ticked ones as it was in the user settings (applications ticked or unticked above it move it, too)
+	# changes which are not saved yet (--mime), or made since the window was opened (they are applied at once), as
+	# {app index => {MIME type => {user => 1, system => 1, moved => 1}}}: a checkbox which differs from the baseline (see baseline_config()),
+	# or a ticked application which is not at the same place among the ticked ones as it was in the baseline's user settings
+	# (applications ticked or unticked above it move it, too)
 	return $Pending_Changes if defined $Pending_Changes;
 	my %changes;
 	for my $mime_type (@mime_types)
 	{
-		my $baseline = $Default_Config{$mime_type};
+		my $baseline = baseline_config($mime_type);
+		next if not defined $baseline;
 		my %app_n_of;
 		for my $slist_index (0 .. $#{$slist->{'data'}})
 		{
@@ -1494,7 +1579,7 @@ sub pending_changes
 				$changes{$app_n}{$mime_type}{$which} = 1 if $ticked != $saved;
 			}
 		}
-		# the place among the ticked applications now, and in the user settings
+		# the place among the ticked applications now, and in the baseline user settings
 		my @now_order = grep {exists $app_n_of{$_}} ticked_user_names($mime_type, [config_names($Default_Config{$mime_type}, 'user')]);
 		my @was_order = grep {exists $app_n_of{$_}} config_names($baseline, 'user');
 		my (%now_place, %was_place);
@@ -1556,7 +1641,7 @@ sub make_checkbox_cell_data_func
 
 sub make_checkbox_mark_data_func
 {
-	# an asterisk next to a checkbox which is changed and not saved yet
+	# an asterisk next to a checkbox which is changed and not saved yet (--mime), or changed since the window was opened
 	my ($which, $mime_type) = @_;
 	return sub {
 		my ($column, $cell, $model, $iter) = @_;
@@ -1579,21 +1664,24 @@ sub checkbox_tooltip_text
 	return undef if not defined $app or not defined $Default_Config{$mime_type};
 	my $name = desktop_file_id($app);
 	my $settings = $which eq 'system' ? 'system settings' : 'user settings';
-	my $unsaved = $mime_mode ? has_pending($app_n, $mime_type, $which) : 0;
+	my $changed = has_pending($app_n, $mime_type, $which);
 	my $files = join("\n", config_files($Default_Config{$mime_type}, $which, $name));
 	my $target = layer_target($which);
 	my $text;
-	if($is_ticked and $unsaved)
+	if($is_ticked and $changed)
 	{
-		$text = "Unsaved: will be set as default Application in $settings" . (defined $target ? "\n$target" : '');
+		$text = $mime_mode ? "Unsaved: will be set as default Application in $settings" . (defined $target ? "\n$target" : '')
+			: "Changed: set as default Application in $settings, it was not when this window was opened\n$files";
 	}
 	elsif($is_ticked)
 	{
 		$text = "Default Application in $settings\n$files";
 	}
-	elsif($unsaved)
+	elsif($changed)
 	{
-		$text = "Unsaved: will be removed from the default Applications in $settings\n$files";
+		$text = $mime_mode ? "Unsaved: will be removed from the default Applications in $settings\n$files"
+			: "Changed: removed from the default Applications in $settings, it was when this window was opened\n"
+				. join("\n", config_files(baseline_config($mime_type), $which, $name));
 	}
 	else
 	{
@@ -1663,6 +1751,7 @@ sub list_rows_reordered
 		
 		my ($mime_type) = active_mime_types();
 		eval { save_user_default_apps($mime_type); 1 } or warn $@;
+		invalidate_pending();
 		return FALSE;
 	});
 	return 1;
@@ -1723,7 +1812,7 @@ sub toggle_default_app_checkbox
 		load_default_apps_config(@mime_types) if not $done;
 		show_saved_settings();
 	}
-	invalidate_pending() if $mime_mode;
+	invalidate_pending();
 }
 
 sub try_run
@@ -1903,9 +1992,14 @@ sub btnclk_save_close
 
 sub btnclk_revert
 {
-	# take back the changes which are not saved yet: the list is built again from the settings files
+	# --mime: take back the changes which are not saved yet. Otherwise the changes were applied at once, so the settings files are put back
+	# as they were when the window was opened first. The list is built again from the settings files then.
+	if(not $mime_mode)
+	{
+		my @errors = restore_default_settings();
+		error_message("Could not put back all the settings.", join('', @errors)) if @errors;
+	}
 	refresh_app_list();
-	invalidate_pending();
 }
 
 sub dblclk_list
@@ -2288,6 +2382,8 @@ sub refresh_app_list
 	$list_refreshing = 0;
 	set_list_app_items($slist, @apps);
 	apply_list_mode();
+	# the rows are others now: what is changed in them is to be found again
+	invalidate_pending();
 }
 
 sub update_mime_type_buttons
