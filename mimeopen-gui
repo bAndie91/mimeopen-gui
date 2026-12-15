@@ -757,14 +757,20 @@ if(not $list_mode)
 
 if($file_mode)
 {
-	# fill input_cmd_autocompletion
-	my $store = Gtk2::ListStore->new(Glib::String::);
-	for my $cmd (list_of_system_commands())
-	{
-		$store->set($store->append, 0, $cmd);
-	}
-	$input_cmd_autocompletion->set_model($store);
-	$input_cmd_autocompletion->set_text_column(0);
+	# fill input_cmd_autocompletion with the commands of the PATH, when the user comes to the entry of the command to type in it:
+	# there are thousands of them, and listing them delays the window of everybody who does not need it
+	my $fill_signal;
+	$fill_signal = $input_cmd->signal_connect('focus-in-event' => sub {
+		$input_cmd->signal_handler_disconnect($fill_signal);
+		my $store = Gtk2::ListStore->new(Glib::String::);
+		for my $cmd (list_of_system_commands())
+		{
+			$store->set($store->append, 0, $cmd);
+		}
+		$input_cmd_autocompletion->set_model($store);
+		$input_cmd_autocompletion->set_text_column(0);
+		return FALSE;
+	});
 }
 
 
