@@ -1142,19 +1142,21 @@ sub is_user_path
 {
 	# per-user location: under the home directory, or in the XDG_*_HOME directories
 	my ($path) = @_;
-	my @roots = grep {defined $_ and length $_} (
+	# the places do not change while the program runs, and this is asked for every file and every checkbox over and over
+	@User_Path_Roots = map {File::Spec->canonpath($_)} grep {defined $_ and length $_} (
 		$ENV{'HOME'},
 		(getpwuid($<))[7],
 		dirname(File::BaseDir::config_home('mimeapps.list')),
 		dirname(dirname(File::BaseDir::data_home('applications', 'mimeapps.list'))),
-	);
+	) if not @User_Path_Roots;
 	$path = File::Spec->canonpath($path);
-	return scalar grep {my $root = File::Spec->canonpath($_); $root ne File::Spec->rootdir and index($path, "$root/") == 0} @roots;
+	return $Is_User_Path{$path} //= scalar grep {$_ ne File::Spec->rootdir and index($path, "$_/") == 0} @User_Path_Roots;
 }
 
 sub mimeapps_files
 {
 	# all the files which the library reads, the most precedent first
+	return @Mimeapps_Files if @Mimeapps_Files;
 	my @files = (
 		user_mimeapps_file(),
 		(map {File::Spec->catfile($_, 'mimeapps.list')} env_dirs('XDG_CONFIG_DIRS', '/etc/xdg')),
@@ -1163,7 +1165,7 @@ sub mimeapps_files
 		File::BaseDir::data_home('applications', 'defaults.list'),
 	);
 	my %seen;
-	return grep {!$seen{$_}++} @files;
+	return @Mimeapps_Files = grep {!$seen{$_}++} @files;
 }
 
 sub layer_files
@@ -1171,7 +1173,8 @@ sub layer_files
 	# files of the per-user ('user') or the system-wide ('system') settings
 	my ($which) = @_;
 	my $primary = user_mimeapps_file();
-	return grep {$which eq 'user' ? ($_ eq $primary or is_user_path($_)) : ($_ ne $primary and !is_user_path($_))} mimeapps_files();
+	$Layer_Files{$which} //= [grep {$which eq 'user' ? ($_ eq $primary or is_user_path($_)) : ($_ ne $primary and !is_user_path($_))} mimeapps_files()];
+	return @{$Layer_Files{$which}};
 }
 
 sub layer_target
