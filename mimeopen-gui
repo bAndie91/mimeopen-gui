@@ -2264,19 +2264,13 @@ sub icondir2size
 }
 
 
-sub find_icon_file
+sub icon_directories
 {
-	# find the file of an icon, given the value of the Icon= key of a .desktop file
-	my ($iconname, $pref_size) = @_;
-	
-	# absolute path
-	return $iconname if $iconname =~ /^\//;
-	
-	# the name may carry a file name extension already (Icon=foo.png), but may also just contain dots (Icon=org.gnome.gedit)
-	my $has_ext = ($iconname =~ /\.(?:png|xpm|svg|svgz)$/i);
-	my @names = $has_ext ? ($iconname) : map { "$iconname.$_" } 'png', 'xpm', 'svg', 'svgz';
-	# keep the original lookup behavior of names with dots: try them literally as well
-	push @names, $iconname if not $has_ext and $iconname =~ /\./;
+	# the directories which the files of the icons are looked for in, the best ones first: the themes (the current one, the traditional
+	# ones, then all the others which are installed), in them the sizes near the preferred one first, then the pixmaps. They are the
+	# same for all the icons and there are many of them (it takes a while to list them): this is done once.
+	my ($pref_size) = @_;
+	return @{$Icon_Directories{$pref_size}} if $Icon_Directories{$pref_size};
 	
 	# icon theme base directories
 	my @bases = ();
@@ -2333,8 +2327,22 @@ sub find_icon_file
 	push @dirs, '/usr/share/pixmaps', File::BaseDir::data_dirs('pixmaps');
 	%seen = ();
 	@dirs = grep { not $seen{$_}++ } @dirs;
+	$Icon_Directories{$pref_size} = \@dirs;
+	return @dirs;
+}
+
+sub search_icon_file
+{
+	# the file of an icon in the icon directories, or the one which the toolkit finds
+	my ($iconname, $pref_size) = @_;
 	
-	for my $icondir (@dirs)
+	# the name may carry a file name extension already (Icon=foo.png), but may also just contain dots (Icon=org.gnome.gedit)
+	my $has_ext = ($iconname =~ /\.(?:png|xpm|svg|svgz)$/i);
+	my @names = $has_ext ? ($iconname) : map { "$iconname.$_" } 'png', 'xpm', 'svg', 'svgz';
+	# keep the original lookup behavior of names with dots: try them literally as well
+	push @names, $iconname if not $has_ext and $iconname =~ /\./;
+	
+	for my $icondir (icon_directories($pref_size))
 	{
 		for my $name (@names)
 		{
@@ -2348,6 +2356,21 @@ sub find_icon_file
 	return $info->get_filename if $info and defined $info->get_filename;
 	
 	return undef;
+}
+
+sub find_icon_file
+{
+	# find the file of an icon, given the value of the Icon= key of a .desktop file. The list of the applications is refreshed many
+	# times, with the same icons in it: each one is looked for once (an icon which is installed meanwhile is found when the program is
+	# started again).
+	my ($iconname, $pref_size) = @_;
+	
+	# absolute path
+	return $iconname if $iconname =~ /^\//;
+	
+	my $key = "$pref_size:$iconname";
+	$Icon_Files{$key} = search_icon_file($iconname, $pref_size) if not exists $Icon_Files{$key};
+	return $Icon_Files{$key};
 }
 
 sub set_list_app_items
@@ -2369,11 +2392,9 @@ sub set_list_app_items
 			my $iconpath = find_icon_file($iconname, $pref_size);
 			if(defined $iconpath)
 			{
-				eval {
-					$pxb = Gtk2::Gdk::Pixbuf->new_from_file_at_scale($iconpath, $pref_size, -1, TRUE);
-					1;
-				}
-				or $pxb = undef;
+				# the images are loaded once as well: the same ones are in the list after each refresh
+				$Icon_Pixbufs{$iconpath} //= eval { Gtk2::Gdk::Pixbuf->new_from_file_at_scale($iconpath, $pref_size, -1, TRUE) };
+				$pxb = $Icon_Pixbufs{$iconpath};
 			}
 		}
 		
@@ -2397,7 +2418,8 @@ sub set_list_app_items
 	$slist->select($select_index_by_default || 0);
 	# a custom application is chosen to open a file with: there is none in the mode of managing a MIME type
 	return if $mime_mode;
-	push @$slist_data, [Gtk2::Button->new->render_icon('gtk-add', 'button'), '<big>'."Custom application...".'</big>', (FALSE) x (2 * scalar @mime_types), -1];
+	$Add_Icon //= Gtk2::Button->new->render_icon('gtk-add', 'button');
+	push @$slist_data, [$Add_Icon, '<big>'."Custom application...".'</big>', (FALSE) x (2 * scalar @mime_types), -1];
 }
 
 sub active_mime_types
