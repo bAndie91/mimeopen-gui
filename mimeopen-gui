@@ -1200,12 +1200,35 @@ sub path_writable
 	return (-d $dir and -w $dir and -x $dir) ? 1 : 0;
 }
 
+sub default_lists_in_file
+{
+	# the desktop file names set as default for each of the MIME type keys of a file (only the [Default Applications] section counts,
+	# or the whole file if it has no sections at all, like File::MimeInfo::Applications::_read_list() above does), the file is read once:
+	# {key => [names, most preferred first]}. It is empty if the file can not be read.
+	my ($file) = @_;
+	my %lists;
+	open my $fh, '<', $file or return \%lists;
+	my @lines = <$fh>;
+	close $fh;
+	my $has_section = grep {/^\s*\[.*\]\s*$/} @lines;
+	my $section = undef;
+	for my $line (@lines)
+	{
+		if($line =~ /^\s*\[(.*?)\]\s*$/) { $section = $1; next; }
+		next if $has_section and (not defined $section or $section ne 'Default Applications');
+		$line =~ /^([^\s=]+)\s*=\s*(.*?)\s*$/ or next;
+		push @{$lists{$1}}, grep {defined $_ and length $_} split ';', $2;
+	}
+	return \%lists;
+}
+
 sub names_in_file
 {
 	# desktop file names set as default for the mime type keys in a file, most preferred first
 	my ($file, @mime_keys) = @_;
+	my $lists = default_lists_in_file($file);
 	my %seen;
-	return grep {!$seen{$_}++} map {my @l = eval { File::MimeInfo::Applications::_read_list($_, $file) }; @l} @mime_keys;
+	return grep {!$seen{$_}++} map {@{$lists->{$_} || []}} @mime_keys;
 }
 
 sub mime_type_keys
@@ -1223,6 +1246,7 @@ sub load_default_apps_config
 	# {MIME type => {names => {user|system => [desktop file IDs, the most preferred first]},
 	#                files => {user|system => {desktop file ID => [the files which set it]}}}}.
 	# The first one which is loaded of a MIME type is also kept in %Initial_Config, it is the state the window was opened with.
+	my %lists_of_file;
 	for my $mime_type (@_)
 	{
 		my @keys = mime_type_keys($mime_type);
@@ -1233,7 +1257,10 @@ sub load_default_apps_config
 			$config{'files'}{$which} = {};
 			for my $file (layer_files($which))
 			{
-				for my $name (names_in_file($file, @keys))
+				# each file is read once for all the MIME types
+				my $lists = $lists_of_file{$file} //= default_lists_in_file($file);
+				my %seen_name;
+				for my $name (grep {!$seen_name{$_}++} map {@{$lists->{$_} || []}} @keys)
 				{
 					push @{$config{'names'}{$which}}, $name if not $config{'files'}{$which}{$name};
 					push @{$config{'files'}{$which}{$name}}, $file if not grep {$_ eq $file} @{$config{'files'}{$which}{$name}};
@@ -1279,7 +1306,8 @@ sub snapshot_default_settings
 	for my $file (mimeapps_files())
 	{
 		$Initial_File_Existed{$file} = -e $file ? 1 : 0;
-		$Initial_Names{$file}{$_} = [names_in_file($file, $_)] for @keys;
+		my $lists = default_lists_in_file($file);
+		$Initial_Names{$file}{$_} = [@{$lists->{$_} || []}] for @keys;
 	}
 }
 
@@ -1289,9 +1317,10 @@ sub settings_differ_from_start
 	return $Settings_Changed if defined $Settings_Changed;
 	for my $file (keys %Initial_Names)
 	{
+		my $lists = default_lists_in_file($file);
 		for my $key (keys %{$Initial_Names{$file}})
 		{
-			return $Settings_Changed = 1 if join("\0", names_in_file($file, $key)) ne join("\0", @{$Initial_Names{$file}{$key}});
+			return $Settings_Changed = 1 if join("\0", @{$lists->{$key} || []}) ne join("\0", @{$Initial_Names{$file}{$key}});
 		}
 	}
 	return $Settings_Changed = 0;
