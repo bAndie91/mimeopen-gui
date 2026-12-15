@@ -32,6 +32,9 @@ $main_window_title = "Select application to open with...";
 # the gutter of the rearranged rows which are not saved yet: width of its column and of its bar
 $gutter_width = 7;
 $gutter_bar_width = 3;
+# the free space after the checkboxes of a MIME type, when there are more of them: a line is drawn in the middle of it between the pairs
+# of columns of two MIME types which are checked, so it is told which checkboxes belong together
+$pair_gap_width = 12;
 # the size of the icons in the list of the MIME types, which has hundreds of rows
 $mime_icon_size = 16;
 # the name of the way to the applications of a MIME type: the buttons and menu items of the list of the MIME types, which open the
@@ -628,6 +631,13 @@ else
 			$mark_renderer->set('width-chars' => 1);
 			$column->pack_start($mark_renderer, FALSE);
 			$column->set_cell_data_func($mark_renderer, make_checkbox_mark_data_func($which, $mime_type));
+			if($which eq 'system' and $mime_type ne $mime_types[-1])
+			{
+				# the space which is left between the pair of columns of this MIME type and the next one
+				my $gap_renderer = Gtk2::CellRendererText->new;
+				$gap_renderer->set('width' => $pair_gap_width, 'xpad' => 0);
+				$column->pack_start($gap_renderer, FALSE);
+			}
 		}
 	}
 	# a gutter at the left of the rows which are rearranged and not saved yet (--mime), or rearranged since the window was opened: a
@@ -638,6 +648,7 @@ else
 	$gutter_column->set_fixed_width($gutter_width);
 	$slist->insert_column($gutter_column, 0);
 	$slist->signal_connect_after('expose-event' => \&list_draw_gutter);
+	$slist->signal_connect_after('expose-event' => \&list_draw_pair_separators);
 	# the columns of the MIME types which are checked are visible
 	apply_list_mode();
 	$slist->set_property('has-tooltip', TRUE);
@@ -1547,6 +1558,37 @@ sub list_draw_gutter
 		next if $app_n < 0 or not has_pending($app_n, undef, 'moved');
 		my $area = $widget->get_background_area(Gtk2::TreePath->new($slist_index), $gutter_column);
 		$window->draw_rectangle($gc, TRUE, $area->x + 1, $area->y, $gutter_bar_width, $area->height);
+	}
+	return FALSE;
+}
+
+sub list_draw_pair_separators
+{
+	# after the list has drawn its rows: a line along the rows in the free space after the checkbox columns of each checked MIME type
+	# which is followed by another checked one. The part of it in a selected row has the color of the text of the selection, as the
+	# usual color of the line would be lost on the color of the selection.
+	my ($widget, $event) = @_;
+	my $window = $widget->get_bin_window;
+	return FALSE if not defined $window or $event->window != $window;
+	my @active = active_mime_types();
+	my $rows = scalar @{$slist->{'data'}};
+	return FALSE if @active < 2 or not $rows;
+	my $style = $widget->get_style;
+	my $gc = $style->dark_gc('normal');
+	my $selected_gc = $style->text_gc($widget->has_focus ? 'selected' : 'active');
+	my @selected = $slist->get_selection->get_selected_rows;
+	for my $mime_type (@active[0 .. $#active - 1])
+	{
+		my $column = $Checkbox_View_Column{$mime_type}{'system'};
+		my $top = $widget->get_background_area(Gtk2::TreePath->new(0), $column);
+		my $bottom = $widget->get_background_area(Gtk2::TreePath->new($rows - 1), $column);
+		my $x = $top->x + $top->width - int($pair_gap_width / 2);
+		$window->draw_line($gc, $x, $top->y, $x, $bottom->y + $bottom->height - 1);
+		for my $path (@selected)
+		{
+			my $area = $widget->get_background_area($path, $column);
+			$window->draw_line($selected_gc, $x, $area->y, $x, $area->y + $area->height - 1);
+		}
 	}
 	return FALSE;
 }
