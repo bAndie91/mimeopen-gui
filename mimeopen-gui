@@ -13,6 +13,7 @@ use File::Glob qw/bsd_glob/;
 use File::Find ();
 use File::DesktopEntry;
 use File::Spec;
+use Time::HiRes ();
 use Glib qw/TRUE FALSE/;
 use Gtk2 qw/-init/;
 use Gtk2::SimpleList;
@@ -399,7 +400,7 @@ else
 # it takes the changes of the default applications back: the ones which are not saved yet (--mime), or the ones made since the window
 # was opened (they are applied at once there). The list of the MIME types has no default applications.
 $btn_revert = Gtk2::Button->new_from_stock('gtk-revert-to-saved') if not $list_mode;
-$btn_cncl = Gtk2::Button->new_from_stock('gtk-cancel');
+$btn_cncl = Gtk2::Button->new_from_stock('gtk-close');
 $btn_edit = Gtk2::Button->new_from_stock('gtk-edit') if not $list_mode;
 
 
@@ -992,6 +993,14 @@ sub cache_staleness
 		format_time($cache_mtime), join('; ', @shown), @newer > 3 ? sprintf("; and %d more", @newer - 3) : "");
 }
 
+sub file_stamp
+{
+	# what tells that a file is not the one which was read before: its inode, size and modification time (to the nanosecond, if the
+	# file system has it); undef if there is no such file
+	my @stat = Time::HiRes::stat($_[0]) or return undef;
+	return join ',', @stat[1, 7, 9];
+}
+
 sub scan_desktop_files
 {
 	# what update-desktop-database would write into the mimeinfo.cache of an applications directory, as {MIME type => [IDs]}:
@@ -1008,7 +1017,7 @@ sub scan_desktop_files
 		# the library complains about the missing keys itself, what is told here is enough
 		my $parsed = eval {
 			local $SIG{'__WARN__'} = sub {};
-			my $entry = File::DesktopEntry->new($path);
+			my $entry = desktop_entry($path);
 			($mime_types, $hidden) = ($entry->get('MimeType'), $entry->get('Hidden'));
 			$valid = defined $mime_types || defined $entry->get('Type') || defined $entry->get('Name');
 			1;
@@ -1057,6 +1066,25 @@ sub find_desktop_file
 	return undef;
 }
 
+sub desktop_entry
+{
+	# the application (File::DesktopEntry object) of a desktop file. The same files are asked for again and again as the list of the
+	# applications is refreshed, so a file is parsed once, until it is changed (see file_stamp()), and the objects are copies of that:
+	# the program sets its own things in them (see collect_apps()).
+	my ($file) = @_;
+	my $entry = File::DesktopEntry->new($file);
+	my $stamp = file_stamp($file);
+	return $entry if not defined $stamp;
+	if(not $Desktop_Entry_Groups{$file} or $Desktop_Entry_Groups{$file}[0] ne $stamp)
+	{
+		# a file which cannot be parsed is left unparsed: the object complains of it when it is used, as it always did
+		eval { $entry->read; 1 } or return $entry;
+		$Desktop_Entry_Groups{$file} = [$stamp, $entry->{'groups'}];
+	}
+	$entry->{'groups'} = [@{$Desktop_Entry_Groups{$file}[1]}];
+	return $entry;
+}
+
 sub find_desktop_entry
 {
 	# the application of a desktop file ID, as mimeapps.list names it: the first directory which has it shadows the others
@@ -1064,7 +1092,7 @@ sub find_desktop_entry
 	for my $dir (applications_dirs())
 	{
 		my $file = find_desktop_file($dir, $desktop_file_id);
-		return File::DesktopEntry->new($file) if defined $file;
+		return desktop_entry($file) if defined $file;
 	}
 	return undef;
 }
