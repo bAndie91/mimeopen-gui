@@ -2213,7 +2213,6 @@ sub collect_apps
 {
 	# (re)build the list of the applications (@apps) for the MIME types which are checked at the moment
 	my @active_mime_types = active_mime_types();
-	my @all_default_apps = ();
 	my @all_canonical_apps = ();
 	my @all_other_nonaliased_apps = ();
 	%App_Mime_Types = ();
@@ -2221,6 +2220,25 @@ sub collect_apps
 	# what the settings files say of the default applications of all the MIME types, also of the ones which are not checked now (their
 	# checkboxes are hidden, but they keep their values for when the MIME type is checked again)
 	load_default_apps_config(@mime_types);
+	
+	# The default apps are the first ones in the list, whatever the number of the MIME types is: the ones which are default in the per-user
+	# settings of any of the checked MIME types, in the order of the settings (the MIME types one after the other, as they are listed in
+	# the window), then the ones which are default in the system-wide settings only. The library knows only one default app of a
+	# MIME type, but there can be more of them in the preferences.
+	my (@default_names, %seen_default_name, %default_app);
+	for my $which ('user', 'system')
+	{
+		for my $mime_type (@active_mime_types)
+		{
+			push @default_names, grep {!$seen_default_name{$_}++} config_names($Default_Config{$mime_type}, $which);
+		}
+	}
+	for my $name (@default_names)
+	{
+		$default_app{$name} = find_desktop_entry($name);
+		$default_app{$name}->{'is_default_app'} = 1 if defined $default_app{$name};
+	}
+	my @all_default_apps = grep {defined} map {$default_app{$_}} @default_names;
 	
 	for my $mime_type (@active_mime_types)
 	{
@@ -2236,17 +2254,9 @@ sub collect_apps
 		map {$_->{'mime_type'} = $mime_type if defined $_} @default_nonaliased_apps, @other_nonaliased_apps;
 		push @all_other_nonaliased_apps, @other_nonaliased_apps;
 		
-		my @default_apps = ($canonical_apps[0], @default_nonaliased_apps);
-		if(scalar @active_mime_types == 1)
-		{
-			# the library knows only one default app, but there can be more of them in the preferences
-			my %seen_default_name;
-			@default_apps = grep {defined} map {find_desktop_entry($_)} grep {!$seen_default_name{$_}++}
-				(config_names($Default_Config{$mime_type}, 'user'), config_names($Default_Config{$mime_type}, 'system'));
-			map {$_->{'mime_type'} = $canon_mime_type} @default_apps;
-		}
-		map {$_->{'is_default_app'} = 1 if defined $_} @default_apps;
-		push @all_default_apps, @default_apps;
+		# an application which the settings make default for the MIME type can open it, whatever its desktop file says
+		my @default_apps = grep {defined} map {$default_app{$_}}
+			(config_names($Default_Config{$mime_type}, 'user'), config_names($Default_Config{$mime_type}, 'system'));
 		
 		map {$App_Mime_Types{desktop_file_id($_)}{$mime_type} = 1 if defined $_} @canonical_apps, @default_apps, @default_nonaliased_apps, @other_nonaliased_apps;
 	}
