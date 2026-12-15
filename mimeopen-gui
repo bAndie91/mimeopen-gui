@@ -1921,10 +1921,23 @@ sub toggle_default_app_checkbox
 	invalidate_pending();
 }
 
+sub takes_file_list
+{
+	# does the application (File::DesktopEntry object) take any number of files in one instance? Its Exec has a %F, %U or %D argument.
+	# Without any field code for a file, the files are appended (File::DesktopEntry does so), but the application is not known to take
+	# more than one, so it is not counted.
+	my ($app) = @_;
+	my $exec = $app->get('Exec');
+	return 0 if not defined $exec;
+	$exec =~ s/%%//g;
+	return $exec =~ /(?<!\S)%[FUD](?!\S)/ ? 1 : 0;
+}
+
 sub try_run
 {
-	# an application (or an executable, with the arguments @exe_args which come before the file) started with a file, or without any
-	my ($selected_app, $exe, $filepath, @exe_args) = @_;
+	# an application (or an executable, with the arguments @exe_args which come before the files) started with the files of the array
+	# reference $filepaths, or without any (undef items are no file at all)
+	my ($selected_app, $exe, $filepaths, @exe_args) = @_;
 	my $pid = fork;
 
 	if(not defined $pid)
@@ -1935,7 +1948,7 @@ sub try_run
 	elsif($pid == 0)
 	{
 		# no file: the application gets no argument for it
-		my @args = defined $filepath ? ($filepath) : ();
+		my @args = grep { defined } @$filepaths;
 		if(defined $selected_app) {
 			if(not @args)
 			{
@@ -1963,16 +1976,18 @@ sub try_run
 
 sub try_run_apps
 {
-	# start all the applications in parallel, each of them with each of the paths (an undef path is no file at all);
+	# start all the applications in parallel, each of them with all of the paths (an undef path is no file at all): an application
+	# which takes a list of files (%F, %U) is started once with all of them, any other one once for each path;
 	# $runs is a list of [$selected_app, $exe, @exe_args] items, see try_run();
 	# unless $keep_open, the window is hidden and the program quits when all the applications are finished
 	my ($keep_open, $runs, @paths) = @_;
 	for my $run (@$runs)
 	{
 		my ($selected_app, $exe, @exe_args) = @$run;
-		for my $filepath (@paths)
+		my @file_groups = (defined $selected_app and takes_file_list($selected_app)) ? (@paths ? [@paths] : ()) : map { [$_] } @paths;
+		for my $filepaths (@file_groups)
 		{
-			try_run($selected_app, $exe, $filepath, @exe_args);
+			try_run($selected_app, $exe, $filepaths, @exe_args);
 		}
 	}
 	if(not $keep_open)
