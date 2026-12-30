@@ -336,6 +336,18 @@ case_completion()
 	cd "$box/files" && open_gui a.txt
 }
 
+test_case header-tooltip "a file name with characters which are special in markup: the tooltip of the name"
+case_header-tooltip()
+{
+	sandbox
+	app rec 'Recorder' '%f' 'text/plain;'
+	local name="Tom & Jerry's <1>.txt"
+	echo hello > "$box/files/$name"
+	todo 'hover over the file name at the top of the window, close'
+	expect "the name and the tooltip both say $name, without &amp; or &lt; in them"
+	cd "$box/files" && open_gui "$name"
+}
+
 
 ## Run
 

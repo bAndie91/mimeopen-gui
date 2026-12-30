@@ -501,7 +501,8 @@ elsif($file_mode)
 	$basename_row->intro_text(sprintf "File%s:", scalar(@Files) > 1 ? 's' : '');
 	my $label_markup = join "\n", map { (scalar(@Files) > 1 ? "• " : "") . pango_bold(display_text(basename($_))); } @Files;
 	$basename_row->label_markup($label_markup);
-	my $tooltip = join "\n", map { Glib::Markup::escape_text(display_text($_)); } @Files;
+	# the tooltip is a plain text, not markup
+	my $tooltip = join "\n", map { display_text($_); } @Files;
 	$basename_row->label->set_tooltip_text($tooltip);
 }
 
