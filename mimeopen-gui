@@ -83,10 +83,12 @@ elsif(not @Files)
 	die $usagetext;
 }
 
+# the window opens taller than the saved height, for the names of more files at the top of it
+$extra_h = 0;
 if(scalar @Files > 1)
 {
 	$line_height_approx = 20;
-	$win_h += scalar @Files * $line_height_approx;
+	$extra_h = scalar @Files * $line_height_approx;
 }
 
 # File::MimeInfo::Applications does not respect the sections of the mimeapps.list files:
@@ -429,8 +431,8 @@ $cntr3->pack_start($btn_edit, FALSE, FALSE, 0) if not $list_mode;
 $main_window_title = "Applications for $opt_mime" if $mime_mode;
 $main_window_title = "Select MIME type..." if $list_mode;
 $window->set_title($main_window_title);
-$window->set_default_size($win_w, $win_h);
-$window->move(($Screen->get_width()-$win_w)/2, ($Screen->get_height()-$win_h)/2);
+$window->set_default_size($win_w, $win_h + $extra_h);
+$window->move(($Screen->get_width()-$win_w)/2, ($Screen->get_height()-$win_h-$extra_h)/2);
 
 $window->signal_connect('destroy' => \&main_quit);
 $window->signal_connect('delete-event' => \&main_quit);
@@ -789,7 +791,8 @@ $SIG{'CHLD'} = sub {
 
 
 ## Begin
-$window->show_all();
+# the empty rows are hidden before the window is shown, so it opens with the size of what it shows
+$cntr0v->show_all();
 if($basename_row->label->get_text eq '') { $basename_row->container->hide; }
 if($directory_row->label->get_text eq '') { $directory_row->container->hide; }
 if($canon_mime_type_row->label->get_text eq '') { $canon_mime_type_row->container->hide; }
@@ -797,6 +800,7 @@ if($description_row->label->get_text eq '') { $description_row->container->hide;
 $aliases_row->hide_if_empty;
 $parents_row->hide_if_empty;
 if($list_mode) { $mime_type_row->container->hide; }
+$window->show();
 Gtk2->main();
 exit($EXIT_STATUS);
 
@@ -3091,9 +3095,19 @@ sub edit_mime_type_files
 
 sub main_window_configure
 {
+	# a width or height which the user gives the window is saved. The one which it opens with is not: it is the saved one, or a larger
+	# one which the content of this window needs, which is nothing for the next window to keep.
 	my ($widget, $event) = @_;
-	$Config->set('window.width', $event->width);
-	$Config->set('window.height', $event->height);
+	for my $side ('width', 'height')
+	{
+		my $size = $event->$side;
+		$Opened_Size{$side} //= $size;
+		$Side_Resized{$side} ||= $size != $Opened_Size{$side};
+		next if not $Side_Resized{$side};
+		# the extra height for the names of the files is added again to the saved one when a window opens
+		$size -= $extra_h if $side eq 'height';
+		$Config->set("window.$side", $size > 1 ? $size : 1);
+	}
 	return '';
 }
 
