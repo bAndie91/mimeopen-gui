@@ -224,6 +224,21 @@ case_non-utf8-name()
 	open_gui "$dir/"$'r\xe9sum\xe9'
 }
 
+test_case latin1-desktop-file "a desktop file written in Latin-1"
+case_latin1-desktop-file()
+{
+	sandbox
+	# Name, Comment and an argument of Exec are Latin-1
+	printf '[Desktop Entry]\nType=Application\nName=R\xe9gi\nComment=\xc9diteur\nExec="%s" old "caf\xe9" %%f\nMimeType=text/plain;\n' \
+		"$box/probe" > "$apps/old.desktop"
+	make_default text/plain old
+	echo hello > "$box/files/a.txt"
+	todo 'look at the first row of the list, press Enter'
+	expect 'the row is there, with replacement characters for the letters which are not UTF-8' \
+		"\"old\" is started with the argument \$'caf\\351', the bytes of the desktop file, and with a.txt"
+	cd "$box/files" && open_gui a.txt
+}
+
 
 ## Run
 

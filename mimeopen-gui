@@ -1116,11 +1116,26 @@ sub desktop_entry
 	if(not $Desktop_Entry_Groups{$file} or $Desktop_Entry_Groups{$file}[0] ne $stamp)
 	{
 		# a file which cannot be parsed is left unparsed: the object complains of it when it is used, as it always did
-		eval { $entry->read; 1 } or return $entry;
+		eval { read_desktop_entry($entry); 1 } or return $entry;
 		$Desktop_Entry_Groups{$file} = [$stamp, $entry->{'groups'}];
 	}
 	$entry->{'groups'} = [@{$Desktop_Entry_Groups{$file}[1]}];
 	return $entry;
+}
+
+sub read_desktop_entry
+{
+	# File::DesktopEntry takes the bytes of a file for UTF-8 without looking at them, and dies later of the ones which are not (a file
+	# written in Latin-1): these are replaced in the texts which are read here. The application is started with the bytes of the file,
+	# see use_bytes_of_desktop_entry().
+	my ($entry) = @_;
+	open my $fh, '<:raw', $entry->{'file'} or die "Could not read $entry->{'file'}: $!\n";
+	my $bytes = do { local $/; <$fh> };
+	close $fh;
+	my $utf8 = encode('UTF-8', display_text($bytes // ''));
+	open my $text_fh, '<:utf8', \$utf8 or die "Could not read $entry->{'file'}: $!\n";
+	$entry->read_fh($text_fh);
+	close $text_fh;
 }
 
 sub find_desktop_entry
