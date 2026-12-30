@@ -796,7 +796,9 @@ if($file_mode)
 		my $store = Gtk2::ListStore->new(Glib::String::);
 		for my $cmd (list_of_system_commands())
 		{
-			$store->set($store->append, 0, $cmd);
+			# the names are bytes; one which is not UTF-8 can not be typed into the entry
+			my $name = display_text($cmd);
+			$store->set($store->append, 0, $name) if $name !~ /\x{FFFD}/;
 		}
 		$input_cmd_autocompletion->set_model($store);
 		$input_cmd_autocompletion->set_text_column(0);

@@ -323,6 +323,19 @@ case_home-icons()
 	cd "$box/files" && open_gui a.txt
 }
 
+test_case completion "completion of commands which have non-ASCII names"
+case_completion()
+{
+	sandbox
+	app rec 'Recorder' '%f' 'text/plain;'
+	ln -s ../probe "$box/bin/árvíz-tool"
+	echo hello > "$box/files/a.txt"
+	todo 'clear the command line (below the list), type árv and choose the completion' \
+		'press the "This window stays open" button, close'
+	expect 'the completion offers árvíz-tool, which is started with a.txt'
+	cd "$box/files" && open_gui a.txt
+}
+
 
 ## Run
 
