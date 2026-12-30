@@ -19,6 +19,8 @@ use Glib qw/TRUE FALSE/;
 use Gtk2 qw/-init/;
 use Gtk2::SimpleList;
 use utf8;
+# files are read and written as bytes, also when PERL_UNICODE (perl -C) is set to add a layer which decodes them
+use open IO => ':raw';
 eval q{ use Linux::UserXAttr ':all'; 1; } or warn "$0: missing module, degrading x-attribute based MIME type detection: ".$@;
 $xattr_available = $@ ? 0 : 1;
 use Config::Backend::INI;
@@ -60,6 +62,8 @@ $win_h = $Config->get('window.height') || 300;
 $usagetext = "Usage: $0 [<File(s)> | <URI>]\n       $0 --mime <MIME type>\n       $0 --list-mime-types [--filter <regexp>]\n";
 
 
+# PERL_UNICODE (perl -C) may have decoded the arguments already
+utf8::encode($_) for grep {utf8::is_utf8($_)} @ARGV;
 @Files = map { decode('utf8', $_); } @ARGV;
 GetOptionsFromArray(\@Files, 'mime=s' => \$opt_mime, 'list-mime-types' => \$opt_list_mime_types, 'filter=s' => \$opt_filter) or die $usagetext;
 

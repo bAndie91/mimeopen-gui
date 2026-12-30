@@ -181,6 +181,20 @@ case_home-directory()
 	cd "$HOME/Dokumentumok" && open_gui "$HOME/Dokumentumok/a.txt"
 }
 
+test_case perl-unicode "PERL_UNICODE is set in the environment"
+case_perl-unicode()
+{
+	sandbox józsef
+	app 'Alap' 'Alap' '%f' 'text/plain;'
+	app 'Néző' 'Néző' '%f' 'text/plain;'
+	make_default text/plain 'Néző'
+	echo hello > "$box/files/árvíz Ω.txt"
+	export PERL_UNICODE=SDA
+	todo 'press Enter'
+	expect 'the window opens with "Néző" at the top, ticked and selected; it prints "árvíz Ω.txt" as an existing file'
+	cd "$box/files" && open_gui 'árvíz Ω.txt'
+}
+
 
 ## Run
 
