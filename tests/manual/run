@@ -94,6 +94,16 @@ make_default()
 	printf '%s=%s.desktop;\n' "$1" "$2" >> "$settings"
 }
 
+# user_mime_type TYPE DESCRIPTION: a MIME type which the user has defined
+user_mime_type()
+{
+	local media=${1%/*} subtype=${1#*/} ns=http://www.freedesktop.org/standards/shared-mime-info
+	mkdir -p "$XDG_DATA_HOME/mime/packages" "$XDG_DATA_HOME/mime/$media"
+	printf '<mime-info xmlns="%s">\n<mime-type type="%s"><comment>%s</comment></mime-type>\n</mime-info>\n' "$ns" "$1" "$2" \
+		> "$XDG_DATA_HOME/mime/packages/Override.xml"
+	printf '<mime-type xmlns="%s" type="%s"><comment>%s</comment></mime-type>\n' "$ns" "$1" "$2" > "$XDG_DATA_HOME/mime/$media/$subtype.xml"
+}
+
 show_settings()
 {
 	echo "  mimeapps.list of the case:"
@@ -263,6 +273,26 @@ case_mailto()
 	todo 'press Enter, in both windows which open one after the other'
 	expect '"uris" prints each URL as it was given (they are no files)'
 	open_gui 'mailto:józsef@example.org?subject=árvíz' && open_gui 'magnet:?xt=urn:btih:c12fe1&dn=árvíz'
+}
+
+test_case home-tooltips "a HOME which is not plain ASCII: the paths in the tooltips"
+case_home-tooltips()
+{
+	sandbox józsef
+	app rec 'Recorder' '%f' 'text/plain;application/x-jegyzet;'
+	make_default text/plain rec
+	user_mime_type application/x-jegyzet 'Jegyzet'
+	echo hello > "$box/files/a.txt"
+	cd "$box/files" || return
+	todo 'hover over the ticked checkbox of "Recorder"; right click on its row and hover over "Edit"; close'
+	expect 'the paths in both tooltips have józsef in them, readable'
+	open_gui a.txt
+	todo 'hover over the small Edit button at the bottom right; close'
+	expect 'the path of Override.xml, readable'
+	open_gui --mime application/x-jegyzet
+	todo 'right click on application/x-jegyzet and hover over "Edit MIME definition"; close'
+	expect 'the path of Override.xml, readable'
+	open_gui --list-mime-types --filter x-jegyzet
 }
 
 

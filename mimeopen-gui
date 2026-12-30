@@ -775,7 +775,7 @@ if(not $list_mode)
 		# canonical type). No file defines the types which only applications claim (x-scheme-handler/*), nothing to open then.
 		@mime_definition_files = mime_type_definition_files($mime_types[0], mimetype_canon($mime_types[0]));
 		$btn_edit->set_sensitive(@mime_definition_files ? TRUE : FALSE);
-		$btn_edit->set_tooltip_text(@mime_definition_files ? "Open the file(s) which define the MIME type:\n" . join("\n", @mime_definition_files)
+		$btn_edit->set_tooltip_text(@mime_definition_files ? "Open the file(s) which define the MIME type:\n" . display_text(join("\n", @mime_definition_files))
 			: "No source file of the MIME type database defines it");
 		$btn_edit->signal_connect('clicked' => \&btnclk_edit_mime_definition);
 	}
@@ -1851,7 +1851,8 @@ sub checkbox_tooltip_text
 	{
 		$text = defined $target ? "Set as default Application in $settings\n$target" : "Not default Application in $settings";
 	}
-	return $text;
+	# the paths in it are bytes
+	return display_text($text);
 }
 
 sub list_tooltip
@@ -2283,7 +2284,7 @@ sub list_button_press
 	$app_menu_app = $app;
 	$app_menu_file = $app->{'file'};
 	# the path as a tooltip, so it is visible which file is going to be opened
-	$app_menu_edit->set_tooltip_text($app_menu_file);
+	$app_menu_edit->set_tooltip_text(display_text($app_menu_file));
 	$app_menu->popup(undef, undef, undef, undef, $event->button, $event->time);
 	return TRUE;
 }
@@ -3165,7 +3166,7 @@ sub mime_tree_button_press
 	$app_menu_edit->get_child->set_text_with_mnemonic(@app_menu_files > 1 ? '_Edit MIME definitions' : '_Edit MIME definition');
 	# the files as a tooltip, so it is visible which ones are going to be opened
 	$app_menu_edit->set_sensitive(@app_menu_files ? TRUE : FALSE);
-	$app_menu_edit->set_tooltip_text(@app_menu_files ? join("\n", @app_menu_files) : "No source file of the MIME type database defines it");
+	$app_menu_edit->set_tooltip_text(@app_menu_files ? display_text(join("\n", @app_menu_files)) : "No source file of the MIME type database defines it");
 	$app_menu->popup(undef, undef, undef, undef, $event->button, $event->time);
 	return TRUE;
 }
