@@ -348,6 +348,17 @@ case_header-tooltip()
 	cd "$box/files" && open_gui "$name"
 }
 
+test_case mime-name "--mime with a MIME type name which is not ASCII"
+case_mime-name()
+{
+	sandbox
+	app rec 'Recorder' '%f' 'text/é;'
+	todo 'nothing'
+	expect 'the usage is told and no window opens (MIME type names are ASCII), no mimeapps.list is written'
+	open_gui --mime 'text/é'
+	show_settings
+}
+
 
 ## Run
 

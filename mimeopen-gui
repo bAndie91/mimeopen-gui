@@ -84,7 +84,8 @@ if($list_mode)
 }
 elsif($mime_mode)
 {
-	die $usagetext if @Files or $opt_mime !~ m{^[^/\s]+/[^/\s]+$};
+	# MIME type names are ASCII
+	die $usagetext if @Files or $opt_mime !~ m{^[^/\s]+/[^/\s]+$} or $opt_mime =~ /[^\x00-\x7F]/;
 }
 elsif(not @Files)
 {
