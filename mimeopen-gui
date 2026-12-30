@@ -575,7 +575,8 @@ else
 	$mime_type_row->set_content($mime_type_box);
 }
 
-$scrwin->set_policy('never', 'automatic');
+# the list of the applications is scrolled sideways when its checkbox columns do not fit; the list of the MIME types never is
+$scrwin->set_policy($list_mode ? 'never' : 'automatic', 'automatic');
 if($list_mode)
 {
 	setup_mime_tree();
@@ -585,8 +586,8 @@ else
 	$slist->set_headers_visible(FALSE);
 	$slist->set_rules_hint(TRUE);
 	{
-		# no horizontal scrolling: the label column takes whatever width is left by the other columns,
-		# and its long lines (eg. Exec) are ellipsized, so the checkboxes on the right are always visible.
+		# the label column takes whatever width is left by the other columns, and its long lines (eg. Exec) are ellipsized: the
+		# names and descriptions never widen the list, only checkbox columns which do not fit beside the narrowest label column do.
 		# The window can still be resized wider to see more of the text.
 		# A fixed-size but expanding column does not make the list request the width of its longest line.
 		my $label_column = $slist->get_column(1);
