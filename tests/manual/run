@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# Manual tests of how mimeopen-gui handles file names, paths and texts which are not plain ASCII.
+#
+#   tests/manual/run list          the test cases
+#   tests/manual/run <case>...     run the cases one after the other
+#   tests/manual/run all           run all of them
+#
+# A case builds a throwaway HOME (with the XDG directories in it) with its own applications and files, tells
+# what to do and what is to be seen, then starts mimeopen-gui. Close its windows to go on to the next case.
+# The applications of the cases print on the terminal what they were started with, and whether the files which
+# they got exist. Your own settings are not touched. An X display is needed, and a UTF-8 terminal.
+#
+# MIMEOPEN=/path/to/mimeopen-gui tests another copy of the program (eg. the one of another commit).
+
+set -u
+here=$(dirname "$(readlink -f "$0")")
+MIMEOPEN=$(readlink -f "${MIMEOPEN:-$here/../../mimeopen-gui}")
+# the display stays usable when HOME is replaced
+export XAUTHORITY=${XAUTHORITY:-$HOME/.Xauthority}
+
+cases=()
+declare -A title
+
+test_case() { cases+=("$1"); title[$1]=$2; }
+
+
+## Helpers of the cases
+
+# sandbox [NAME]: a new HOME of the given name, and empty XDG directories
+sandbox()
+{
+	box=$(mktemp -d "${TMPDIR:-/tmp}/mimeopen-test.XXXXXX") || exit 1
+	export HOME="$box/${1:-home}"
+	export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache"
+	export XDG_CONFIG_DIRS="$box/etc/xdg" XDG_DATA_DIRS="/usr/local/share:/usr/share"
+	apps=$XDG_DATA_HOME/applications
+	settings=$XDG_CONFIG_HOME/mimeapps.list
+	mkdir -p "$XDG_CONFIG_HOME" "$apps" "$box/files" "$box/bin"
+	write_probe
+}
+
+# the application of the cases: "probe NAME [ARG...]" tells what it was started with, "probe-fail" does so and fails
+write_probe()
+{
+	cat > "$box/probe" <<-'END'
+		#!/usr/bin/env bash
+		name=${0##*/}
+		status=0
+		case $name in
+			probe) name=$1; shift ;;
+			probe-fail) name=$1; shift; status=1 ;;
+		esac
+		printf '\n>> %s was started with %d argument(s)\n' "$name" $#
+		for arg; do
+			shown=$arg
+			# bytes which are not UTF-8 are escaped, as the terminal would not show them
+			printf '%s' "$arg" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || shown=$(printf '%q' "$arg")
+			case $arg in
+				file://*)
+					path=${arg#file://}
+					path=$(printf '%b' "${path//\%/\\x}")
+					if [ -e "$path" ]; then verdict='the URI of an existing file'; else verdict="the URI of a file which does NOT exist: $path"; fi ;;
+				*)
+					if [ -e "$arg" ]; then verdict='an existing file'; else verdict='NOT an existing file'; fi ;;
+			esac
+			printf '   %s\n      is %s\n' "$shown" "$verdict"
+		done
+		exit $status
+	END
+	chmod +x "$box/probe"
+	ln -s probe "$box/probe-fail"
+}
+
+# app ID NAME FIELD_CODES MIME_TYPES [LINE...]: an application which runs the probe
+app()
+{
+	local id=$1 name=$2 codes=$3 types=$4
+	shift 4
+	{
+		printf '[Desktop Entry]\nType=Application\nName=%s\nExec="%s" "%s" %s\nMimeType=%s\n' "$name" "$box/probe" "$id" "$codes" "$types"
+		if [ $# -gt 0 ]; then printf '%s\n' "$@"; fi
+	} > "$apps/$id.desktop"
+}
+
+# make_default MIME_TYPE ID: the default application in the user settings, which is selected when the window opens
+make_default()
+{
+	[ -f "$settings" ] || echo '[Default Applications]' > "$settings"
+	printf '%s=%s.desktop;\n' "$1" "$2" >> "$settings"
+}
+
+show_settings()
+{
+	echo "  mimeapps.list of the case:"
+	if [ -f "$settings" ]; then sed 's/^/    /' "$settings"; else echo "    (none)"; fi
+}
+
+todo()   { printf '  do:     %s\n' "$@"; }
+expect() { printf '  expect: %s\n' "$@"; }
+
+# starts the program, and waits until its windows are closed and the applications which they started are finished
+open_gui()
+{
+	echo "  \$ mimeopen-gui $*"
+	"$MIMEOPEN" "$@" 2> "$box/stderr"
+	echo "  (exit status $?)"
+	# the warnings of the program, without the list of the directories which it scans
+	grep -a -v -E 'looking for desktop files|applications directory|duplicate desktop file ID' "$box/stderr" | sed 's/^/  stderr: /'
+}
+
+
+## The cases
+
+test_case basics "non-ASCII file name, application name and desktop file ID; settings written and reverted"
+case_basics()
+{
+	sandbox
+	app 'Szerkesztő-Ω' 'Szerkesztő Ω' '%f' 'text/plain;'
+	make_default text/plain 'Szerkesztő-Ω'
+	app 'Néző' 'Néző' '%f' 'text/plain;'
+	echo hello > "$box/files/árvíz Ω.txt"
+	todo 'tick the first checkbox of "Néző", press the "This window stays open" button, press Revert, close'
+	expect 'the file name and the names of the applications are readable' \
+		'"Szerkesztő-Ω" prints "árvíz Ω.txt" as an existing file' \
+		'the asterisk which the tick brings is gone after Revert, and the settings are as below'
+	cd "$box/files" && open_gui 'árvíz Ω.txt'
+	show_settings
+}
+
+
+## Run
+
+[ -x "$MIMEOPEN" ] || { echo "cannot run $MIMEOPEN" >&2; exit 2; }
+
+run_case()
+{
+	(
+		box=
+		trap '[ -n "$box" ] && rm -rf -- "$box"' EXIT
+		printf '\n=== %s: %s\n' "$1" "${title[$1]}"
+		"case_$1"
+	)
+}
+
+case ${1-list} in
+	list|-h|--help)
+		for c in "${cases[@]}"; do printf '%-20s %s\n' "$c" "${title[$c]}"; done ;;
+	all)
+		for c in "${cases[@]}"; do run_case "$c"; done ;;
+	*)
+		for c; do
+			[ -n "${title[$c]+x}" ] || { echo "no such case: $c" >&2; exit 2; }
+			run_case "$c"
+		done ;;
+esac
