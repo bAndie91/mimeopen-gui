@@ -142,6 +142,20 @@ case_custom-command()
 	cd "$box/files" && open_gui a.txt
 }
 
+test_case relative-uri "relative paths in a directory which is not plain ASCII, for an application which takes URIs"
+case_relative-uri()
+{
+	sandbox
+	app uris 'URI app' '%U' 'text/plain;'
+	make_default text/plain uris
+	mkdir "$box/files/Képek"
+	echo hello > "$box/files/Képek/a.txt"
+	echo hello > "$box/files/Képek/árvíz 100% #1.txt"
+	todo 'press Enter'
+	expect '"uris" prints two URIs, both of existing files'
+	cd "$box/files/Képek" && open_gui a.txt 'árvíz 100% #1.txt'
+}
+
 
 ## Run
 
