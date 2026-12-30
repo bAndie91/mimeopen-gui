@@ -39,7 +39,8 @@ sandbox()
 	write_probe
 }
 
-# the application of the cases: "probe NAME [ARG...]" tells what it was started with, "probe-fail" does so and fails
+# the application of the cases: "probe NAME [ARG...]" tells what it was started with; "probe-fail", and a link to it whose
+# name ends in -fail, do so and fail
 write_probe()
 {
 	cat > "$box/probe" <<-'END'
@@ -49,6 +50,7 @@ write_probe()
 		case $name in
 			probe) name=$1; shift ;;
 			probe-fail) name=$1; shift; status=1 ;;
+			*-fail) status=1 ;;
 		esac
 		# printed at once, so the reports of applications which run in parallel are not mixed
 		report=">> $name was started with $# argument(s)"
@@ -357,6 +359,31 @@ case_mime-name()
 	expect 'the usage is told and no window opens (MIME type names are ASCII), no mimeapps.list is written'
 	open_gui --mime 'text/é'
 	show_settings
+}
+
+test_case error-dialogs "error dialogs which tell of non-ASCII names and paths, with % in them"
+case_error-dialogs()
+{
+	sandbox 'józsef 100%d'
+	app rec 'Recorder' '%f' 'text/plain;'
+	printf '[Desktop Entry]\nType=Application\nName=%s\nExec="%s" fail %%f\nMimeType=text/plain;\n' 'Hibás 100% Editor %s' \
+		"$box/probe-fail" > "$apps/fail.desktop"
+	make_default text/plain fail
+	ln -s ../probe "$box/bin/árvíz-fail"
+	echo hello > "$box/files/a.txt"
+	cd "$box/files" || return
+	todo 'press the "This window stays open" button, and close the dialog' \
+		'select "Custom application..." (the last row), press the same button, choose árvíz-fail in' \
+		"    $box/bin" \
+		'close the dialog and the window'
+	expect 'the dialogs say: Could not run Hibás 100% Editor %s.   and: Could not run árvíz-fail.'
+	open_gui a.txt
+	# a settings file which can not be written: a link into a directory which is not there
+	rm "$settings"
+	ln -s /nonexistent/mimeapps.list "$settings"
+	todo 'tick the first checkbox of "Recorder", press Save, close the dialog and the window'
+	expect 'the dialog tells the path of mimeapps.list as it is, with "józsef 100%d" in it'
+	open_gui --mime text/plain
 }
 
 

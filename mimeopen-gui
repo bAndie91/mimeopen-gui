@@ -868,9 +868,10 @@ sub list_of_system_commands
 sub error_message
 {
 	my ($msg, $msg2) = @_;
-	my $dlg = new Gtk2::MessageDialog($window, 'modal', 'error', 'close', $msg);
+	# the paths in the messages are bytes; and the messages are no formats, a % in a name is shown as it is
+	my $dlg = new Gtk2::MessageDialog($window, 'modal', 'error', 'close', '%s', display_text($msg));
 	$dlg->set_title($main_window_title);
-	$dlg->format_secondary_text($msg2) if defined $msg2;
+	$dlg->format_secondary_text('%s', display_text($msg2)) if defined $msg2;
 	$dlg->run();
 	$dlg->destroy();
 }
