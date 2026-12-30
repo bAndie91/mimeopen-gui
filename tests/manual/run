@@ -295,6 +295,16 @@ case_home-tooltips()
 	open_gui --list-mime-types --filter x-jegyzet
 }
 
+test_case home-description "a HOME which is not plain ASCII: the description of a MIME type which the user has defined"
+case_home-description()
+{
+	sandbox józsef
+	user_mime_type application/x-jegyzet 'Saját jegyzet'
+	todo 'look at the top of the window, close'
+	expect 'the heading of the window is: Saját jegyzet'
+	open_gui --mime application/x-jegyzet
+}
+
 
 ## Run
 

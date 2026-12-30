@@ -2828,9 +2828,11 @@ sub mime_type_description
 	my ($type) = @_;
 	my ($media, $subtype) = split m{/}, $type, 2;
 	return undef if not defined $subtype or $media =~ /^\./ or $subtype =~ /^\./;
+	# the type is a text, the paths are bytes
+	my @path = map {encode('UTF-8', $_)} $media, "$subtype.xml";
 	for my $dir (mime_dirs())
 	{
-		open my $fh, '<:raw', File::Spec->catfile($dir, $media, "$subtype.xml") or next;
+		open my $fh, '<:raw', File::Spec->catfile($dir, @path) or next;
 		my $xml = do { local $/; <$fh> };
 		close $fh;
 		$xml = decode('UTF-8', $xml // '');
