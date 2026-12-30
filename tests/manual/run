@@ -69,6 +69,9 @@ write_probe()
 	END
 	chmod +x "$box/probe"
 	ln -s probe "$box/probe-fail"
+	# so "probe NAME ..." can be typed as a command
+	ln -s ../probe "$box/bin/probe"
+	export PATH="$box/bin:$PATH"
 }
 
 # app ID NAME FIELD_CODES MIME_TYPES [LINE...]: an application which runs the probe
@@ -125,6 +128,18 @@ case_basics()
 		'the asterisk which the tick brings is gone after Revert, and the settings are as below'
 	cd "$box/files" && open_gui 'árvíz Ω.txt'
 	show_settings
+}
+
+test_case custom-command "a custom command with non-ASCII characters"
+case_custom-command()
+{
+	sandbox
+	app rec 'Recorder' '%f' 'text/plain;'
+	echo hello > "$box/files/a.txt"
+	todo 'replace the text of the command line (below the list) with:   probe custom árvíz Ω' \
+		'then press the "This window stays open" button, and close'
+	expect '"custom" prints árvíz and Ω (they are no files), then a.txt, an existing file'
+	cd "$box/files" && open_gui a.txt
 }
 
 

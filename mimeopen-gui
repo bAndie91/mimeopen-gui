@@ -2095,7 +2095,9 @@ sub open_selected
 			"Exec=$exec_str".$LF.
 			"Type=Application".$LF.
 			"StartupNotify=true";
-		my $app = File::DesktopEntry->new(\$desktop_entry);
+		# the library decodes what it reads as UTF-8: it is given the bytes of the typed text
+		my $desktop_entry_bytes = encode('UTF-8', $desktop_entry);
+		my $app = File::DesktopEntry->new(\$desktop_entry_bytes);
 		try_run_apps($keep_open, [[$app, undef]], @Files);
 	}
 }
