@@ -35,7 +35,7 @@ $gutter_width = 7;
 $gutter_bar_width = 3;
 # the free space after the checkboxes of a MIME type, when there are more of them: a line is drawn in the middle of it between the pairs
 # of columns of two MIME types which are checked, so it is told which checkboxes belong together
-$pair_gap_width = 12;
+$pair_gap_width = 8;
 # the size of the icons in the list of the MIME types, which has hundreds of rows
 $mime_icon_size = 16;
 # the name of the way to the applications of a MIME type: the buttons and menu items of the list of the MIME types, which open the
@@ -615,6 +615,10 @@ else
 
 	# the columns are looked up before the gutter column is inserted before them
 	%Checkbox_View_Column = ();
+	# the asterisk of a changed checkbox gets the width of its glyph in the font of the list: a text cell which is given a width in
+	# characters is a few characters wide at least, which puts the checkboxes far from each other
+	$slist->ensure_style;
+	my ($mark_width) = $slist->create_pango_layout('*')->get_pixel_size;
 	for my $mime_type (@mime_types)
 	{
 		for my $which ('user', 'system')
@@ -623,9 +627,10 @@ else
 			my ($renderer) = $column->get_cell_renderers;
 			$renderer->signal_connect('toggled', \&toggle_default_app_checkbox, [$which, $mime_type]);
 			$column->set_cell_data_func($renderer, make_checkbox_cell_data_func($which, $mime_type));
-			# the width of one character is kept for the asterisk of a changed checkbox, so the column does not change its width
+			$renderer->set('xpad' => 1);
+			# the width of the asterisk of a changed checkbox is kept for it, so the column does not change its width
 			my $mark_renderer = Gtk2::CellRendererText->new;
-			$mark_renderer->set('width-chars' => 1);
+			$mark_renderer->set('width' => $mark_width, 'xpad' => 0);
 			$column->pack_start($mark_renderer, FALSE);
 			$column->set_cell_data_func($mark_renderer, make_checkbox_mark_data_func($which, $mime_type));
 			if($which eq 'system' and $mime_type ne $mime_types[-1])
