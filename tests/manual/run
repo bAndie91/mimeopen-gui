@@ -156,6 +156,19 @@ case_relative-uri()
 	cd "$box/files/Képek" && open_gui a.txt 'árvíz 100% #1.txt'
 }
 
+test_case home-desktop-file "a HOME which is not plain ASCII: %k (the desktop file), and texts of Exec with a file name in them"
+case_home-desktop-file()
+{
+	sandbox józsef
+	app where 'Where am I' '%k "--jegyzet=é" --file=%f' 'text/plain;'
+	make_default text/plain where
+	echo hello > "$box/files/árvíz.txt"
+	todo 'press Enter'
+	expect '"where" prints three arguments: its desktop file (an existing file), --jegyzet=é, and --file=.../árvíz.txt' \
+		'(the last two are no file names by themselves)'
+	cd "$box/files" && open_gui "$box/files/árvíz.txt"
+}
+
 
 ## Run
 

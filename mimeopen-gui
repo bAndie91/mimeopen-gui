@@ -1965,6 +1965,22 @@ sub file_uri
 	return 'file://' . join '/', map {uri_escape($_)} split m{/}, File::Spec->rel2abs($path), -1;
 }
 
+sub use_bytes_of_desktop_entry
+{
+	# make the texts of a desktop entry the bytes of its file, for the process which is to start the application;
+	# the entry of a custom command has no file, its text is encoded
+	my ($app) = @_;
+	if(defined $app->{'file'} and open my $fh, '<:raw', $app->{'file'})
+	{
+		$app->read_fh($fh);
+		close $fh;
+	}
+	else
+	{
+		utf8::encode($_) for @{$app->{'groups'}};
+	}
+}
+
 sub try_run
 {
 	# an application (or an executable, with the arguments @exe_args which come before the files) started with the files of the array
@@ -1982,6 +1998,11 @@ sub try_run
 		# no file: the application gets no argument for it
 		my @args = grep { defined } @$filepaths;
 		if(defined $selected_app) {
+			# the library puts the path of the desktop file (%k) and the files into the texts of the desktop entry: paths
+			# are bytes, so all of these are to be bytes
+			use_bytes_of_desktop_entry($selected_app);
+			utf8::encode($_) for grep {utf8::is_utf8($_)} @args;
+			
 			if(not @args)
 			{
 				# File::DesktopEntry would leave an empty argument for a %f or %u
