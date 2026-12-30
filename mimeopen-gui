@@ -2401,6 +2401,7 @@ sub icon_directories
 	# themes: the traditional ones first, then the current one, then all the others which are installed
 	my @themes = ('hicolor', 'locolor', 'gnome');
 	my $current_theme = eval { Gtk2::Settings->get_default->get('gtk-icon-theme-name') };
+	utf8::encode($current_theme) if defined $current_theme and utf8::is_utf8($current_theme);
 	unshift @themes, $current_theme if defined $current_theme and length $current_theme;
 	%seen = ();
 	@themes = grep { not $seen{$_}++ } @themes;
@@ -2470,7 +2471,7 @@ sub search_icon_file
 	}
 	
 	# let the toolkit find it: it knows the theme inheritance, the icon theme index files and so on
-	my $info = eval { Gtk2::IconTheme->get_default->lookup_icon($iconname, $pref_size, []) };
+	my $info = eval { Gtk2::IconTheme->get_default->lookup_icon(display_text($iconname), $pref_size, []) };
 	return $info->get_filename if $info and defined $info->get_filename;
 	
 	return undef;
@@ -2482,6 +2483,8 @@ sub find_icon_file
 	# times, with the same icons in it: each one is looked for once (an icon which is installed meanwhile is found when the program is
 	# started again).
 	my ($iconname, $pref_size) = @_;
+	# the directories are bytes, so the name is to be bytes as well
+	utf8::encode($iconname) if utf8::is_utf8($iconname);
 	
 	# absolute path
 	return $iconname if $iconname =~ /^\//;
@@ -2511,7 +2514,8 @@ sub set_list_app_items
 			if(defined $iconpath)
 			{
 				# the images are loaded once as well: the same ones are in the list after each refresh
-				$Icon_Pixbufs{$iconpath} //= eval { Gtk2::Gdk::Pixbuf->new_from_file_at_scale($iconpath, $pref_size, -1, TRUE) };
+				# the toolkit takes the path for a text
+				$Icon_Pixbufs{$iconpath} //= eval { Gtk2::Gdk::Pixbuf->new_from_file_at_scale(display_text($iconpath), $pref_size, -1, TRUE) };
 				$pxb = $Icon_Pixbufs{$iconpath};
 			}
 		}

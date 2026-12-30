@@ -305,6 +305,24 @@ case_home-description()
 	open_gui --mime application/x-jegyzet
 }
 
+test_case home-icons "a HOME which is not plain ASCII: icons of the user's own, also with names which are not plain ASCII"
+case_home-icons()
+{
+	sandbox józsef
+	mkdir -p "$XDG_DATA_HOME/pixmaps"
+	# a red square of 48x48 pixels
+	base64 -d > "$XDG_DATA_HOME/pixmaps/red.png" <<<'iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAOklEQVR42u3OMQ0AAAgDsEmZfzVIwgXhaFIBzbSvREhISEhISEhISEhISEhISEhISEhISEhISEjozgJp1ZCIk6+mLwAAAABJRU5ErkJggg=='
+	cp "$XDG_DATA_HOME/pixmaps/red.png" "$XDG_DATA_HOME/pixmaps/piros-négyzet.png"
+	app byname 'Icon by name' '%f' 'text/plain;' 'Icon=red'
+	app byaccent 'Icon by accented name' '%f' 'text/plain;' 'Icon=piros-négyzet'
+	app bypath 'Icon by path' '%f' 'text/plain;' "Icon=$XDG_DATA_HOME/pixmaps/red.png"
+	make_default text/plain byname
+	echo hello > "$box/files/a.txt"
+	todo 'look at the first rows of the list, close'
+	expect '"Icon by name", "Icon by accented name" and "Icon by path" have a red square as their icon'
+	cd "$box/files" && open_gui a.txt
+}
+
 
 ## Run
 
