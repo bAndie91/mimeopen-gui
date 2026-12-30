@@ -238,7 +238,7 @@ if(scalar @Files > 1)
 	no warnings 'redefine';
 	
 	*File::DesktopEntry::_uris = sub {
-		return map { is_url($_) ? $_ : file_uri($_) } @_;
+		return map { defined url_scheme($_) ? $_ : file_uri($_) } @_;
 	};
 	
 	*File::DesktopEntry::_uri_to_path = sub { return uri_unescape($_[0]); };
@@ -255,13 +255,14 @@ elsif($mime_mode)
 {
 	$mime_types{$opt_mime} = 1;
 }
-# an argument which begins with a scheme is a URL, unless there is a file of that name
-elsif($Files[0] =~ /^([A-Za-z][A-Za-z0-9+.-]*):/ and not (-e $Files[0] or -l $Files[0]))
+elsif(grep { defined url_scheme($_) } @Files)
 {
+	# a URL is given alone
 	if(scalar @Files > 1) { die $usagetext; }
 	$uri = $Files[0];
-	$mime_types{"x-scheme-handler/$1"} = 1;
-	$file_mime_types{$uri}{"x-scheme-handler/$1"} = 1;
+	my $mime_type = "x-scheme-handler/" . url_scheme($uri);
+	$mime_types{$mime_type} = 1;
+	$file_mime_types{$uri}{$mime_type} = 1;
 }
 else
 {
@@ -2001,13 +2002,12 @@ sub takes_file_list
 	return $exec =~ /(?<!\S)%[FUD](?!\S)/ ? 1 : 0;
 }
 
-sub is_url
+sub url_scheme
 {
-	# whether an argument of an application is a URL, which it gets as it is: the one which this program was given, or one with
-	# an authority (scheme://...) which is no file
+	# the scheme of an argument which is a URL, undef for a file: an argument which begins with a scheme is a URL, also when
+	# there is a file of that name (such a file is given with a path, eg. ./name:of:it)
 	my ($arg) = @_;
-	return 1 if defined $uri and $arg eq $uri;
-	return ($arg =~ m{^[A-Za-z][A-Za-z0-9+.-]*://} and not -e $arg) ? 1 : 0;
+	return $arg =~ /^([A-Za-z][A-Za-z0-9+.-]*):/ ? $1 : undef;
 }
 
 sub file_uri

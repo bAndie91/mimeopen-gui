@@ -252,18 +252,26 @@ case_latin1-desktop-file()
 	cd "$box/files" && open_gui a.txt
 }
 
-test_case colon-name "file names with a colon, which look like URLs"
+test_case colon-name "arguments with a colon: URLs, unless the file is given with a path"
 case_colon-name()
 {
 	sandbox
 	app rec 'Recorder' '%f' 'text/plain;'
 	make_default text/plain rec
+	app urls 'URL app' '%u' 'x-scheme-handler/notes;'
+	make_default x-scheme-handler/notes urls
 	echo hello > "$box/files/notes:v2.txt"
 	echo hello > "$box/files/Előadás:1.txt"
+	cd "$box/files" || return
 	todo 'press Enter, in both windows which open one after the other'
-	expect 'the windows are of files (not of a URL), of the type text/plain' \
-		'"rec" prints existing files only'
-	cd "$box/files" && open_gui 'notes:v2.txt' && open_gui 'Előadás:1.txt' 'notes:v2.txt'
+	expect 'the first window is of files of the type text/plain, "rec" prints both as existing files' \
+		'(./ gives a path, and Előadás: is no scheme, as ő is not ASCII)' \
+		'the second window is of a URL, of the type x-scheme-handler/notes, although there is a file of that name:' \
+		'"urls" prints notes:v2.txt as it is'
+	open_gui './notes:v2.txt' 'Előadás:1.txt' && open_gui 'notes:v2.txt'
+	todo 'nothing'
+	expect 'the usage is told and no window opens, as a URL is given alone'
+	open_gui 'Előadás:1.txt' 'notes:v2.txt'
 }
 
 test_case mailto "URLs without // (mailto:, magnet:), for an application which takes URIs"
