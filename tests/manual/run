@@ -239,6 +239,20 @@ case_latin1-desktop-file()
 	cd "$box/files" && open_gui a.txt
 }
 
+test_case colon-name "file names with a colon, which look like URLs"
+case_colon-name()
+{
+	sandbox
+	app rec 'Recorder' '%f' 'text/plain;'
+	make_default text/plain rec
+	echo hello > "$box/files/notes:v2.txt"
+	echo hello > "$box/files/Előadás:1.txt"
+	todo 'press Enter, in both windows which open one after the other'
+	expect 'the windows are of files (not of a URL), of the type text/plain' \
+		'"rec" prints existing files only'
+	cd "$box/files" && open_gui 'notes:v2.txt' && open_gui 'Előadás:1.txt' 'notes:v2.txt'
+}
+
 
 ## Run
 

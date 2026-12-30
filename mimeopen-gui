@@ -250,7 +250,8 @@ elsif($mime_mode)
 {
 	$mime_types{$opt_mime} = 1;
 }
-elsif($Files[0] =~ /^([[:alnum:]\+\.-]+):/)
+# an argument which begins with a scheme is a URL, unless there is a file of that name
+elsif($Files[0] =~ /^([A-Za-z][A-Za-z0-9+.-]*):/ and not (-e $Files[0] or -l $Files[0]))
 {
 	if(scalar @Files > 1) { die $usagetext; }
 	$uri = $Files[0];
