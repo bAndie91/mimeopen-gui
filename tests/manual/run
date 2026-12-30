@@ -50,7 +50,8 @@ write_probe()
 			probe) name=$1; shift ;;
 			probe-fail) name=$1; shift; status=1 ;;
 		esac
-		printf '\n>> %s was started with %d argument(s)\n' "$name" $#
+		# printed at once, so the reports of applications which run in parallel are not mixed
+		report=">> $name was started with $# argument(s)"
 		for arg; do
 			shown=$arg
 			# bytes which are not UTF-8 are escaped, as the terminal would not show them
@@ -63,8 +64,9 @@ write_probe()
 				*)
 					if [ -e "$arg" ]; then verdict='an existing file'; else verdict='NOT an existing file'; fi ;;
 			esac
-			printf '   %s\n      is %s\n' "$shown" "$verdict"
+			report+=$(printf '\n   %s\n      is %s' "$shown" "$verdict")
 		done
+		printf '\n%s\n' "$report"
 		exit $status
 	END
 	chmod +x "$box/probe"
@@ -193,6 +195,33 @@ case_perl-unicode()
 	todo 'press Enter'
 	expect 'the window opens with "Néző" at the top, ticked and selected; it prints "árvíz Ω.txt" as an existing file'
 	cd "$box/files" && open_gui 'árvíz Ω.txt'
+}
+
+test_case non-utf8-name "file, directory and executable names which are not UTF-8 (Latin-1)"
+case_non-utf8-name()
+{
+	sandbox
+	app rec 'Recorder' '%f' 'text/plain;'
+	make_default text/plain rec
+	app dirs 'Directory viewer' '%f' 'inode/directory;'
+	make_default inode/directory dirs
+	local dir="$box/files/"$'mapp\xe1'
+	mkdir "$dir"
+	echo hello > "$dir/"$'caf\xe9.txt'
+	echo hello > "$dir/"$'caf\xe8.txt'
+	printf '%%PDF-1.4\n' > "$dir/"$'r\xe9sum\xe9'
+	ln -s ../probe "$box/bin/"$'pr\xf3ba'
+	todo 'press the "This window stays open" button' \
+		'select "Custom application..." (the last row), press the same button, choose the file pr?ba in' \
+		"    $box/bin" \
+		'click the Directory line, and press Enter in the window which opens; close the windows'
+	expect 'the names are shown with a replacement character for the byte which is not UTF-8' \
+		'"rec", then the custom executable are started for both files, and print them as existing files' \
+		'"dirs" prints the directory as an existing one'
+	cd "$dir" && open_gui "$dir/"$'caf\xe9.txt' "$dir/"$'caf\xe8.txt'
+	todo 'close'
+	expect 'the MIME type of the file without an extension is found: application/pdf'
+	open_gui "$dir/"$'r\xe9sum\xe9'
 }
 
 

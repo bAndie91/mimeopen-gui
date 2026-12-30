@@ -13,7 +13,7 @@ use File::Glob qw/bsd_glob/;
 use File::Find ();
 use File::DesktopEntry;
 use File::Spec;
-use URI::Escape qw/uri_escape/;
+use URI::Escape qw/uri_escape uri_unescape/;
 use Time::HiRes ();
 use Glib qw/TRUE FALSE/;
 use Gtk2 qw/-init/;
@@ -64,8 +64,11 @@ $usagetext = "Usage: $0 [<File(s)> | <URI>]\n       $0 --mime <MIME type>\n     
 
 # PERL_UNICODE (perl -C) may have decoded the arguments already
 utf8::encode($_) for grep {utf8::is_utf8($_)} @ARGV;
-@Files = map { decode('utf8', $_); } @ARGV;
+# The file names and URLs stay the bytes which they are: a file name does not have to be UTF-8, and it is its bytes which name
+# the file. They are decoded to be shown only, see display_text(). The values of the options are texts.
+@Files = @ARGV;
 GetOptionsFromArray(\@Files, 'mime=s' => \$opt_mime, 'list-mime-types' => \$opt_list_mime_types, 'filter=s' => \$opt_filter) or die $usagetext;
+$_ = decode('UTF-8', $_) for grep {defined} $opt_mime, $opt_filter;
 
 # With --mime, no file is opened: the associations of the MIME type are managed, and saved on demand only
 $mime_mode = defined $opt_mime ? 1 : 0;
@@ -224,14 +227,16 @@ if(scalar @Files > 1)
 	};
 }
 
-# File::DesktopEntry makes the file:// URI of a path (for %u and %U) by encoding it as UTF-8 after it is made absolute. The current
-# directory is bytes already, so a directory which is not plain ASCII would be encoded twice: the URI is made of bytes here.
+# File::DesktopEntry takes paths for texts, which it encodes as UTF-8 to make their file:// URIs (for %u and %U), and decodes
+# from them. Paths are bytes here (see try_run()), so these are done byte by byte.
 {
 	no warnings 'redefine';
 	
 	*File::DesktopEntry::_uris = sub {
 		return map { m#^\w+://# ? $_ : file_uri($_) } @_;
 	};
+	
+	*File::DesktopEntry::_uri_to_path = sub { return uri_unescape($_[0]); };
 }
 
 %mime_types = ();
@@ -287,7 +292,8 @@ else
 			else
 			{
 				$mime_type = magic($filepath) if not $mime_type;
-				$mime_type = File::MimeInfo::mimetype($filepath) if not $mime_type;
+				# the steps of File::MimeInfo::mimetype(), but the glob patterns of the database are texts
+				$mime_type = File::MimeInfo::inodetype($filepath) || File::MimeInfo::globs(display_text($filepath)) if not $mime_type;
 				$mime_type = File::MimeInfo::default($filepath) if not $mime_type;
 			}
 		}
@@ -298,7 +304,7 @@ else
 		my ($extension) = $filepath =~ /\.([^.]+)$/;
 		if($extension)
 		{
-			my $mime_type_by_ext = File::MimeInfo::mimetype('*.'.$extension);
+			my $mime_type_by_ext = File::MimeInfo::mimetype('*.'.display_text($extension));
 			$mime_types{$mime_type_by_ext} = 1 if $mime_type_by_ext;
 			$file_mime_types{$filepath}{$mime_type_by_ext} = 1 if $mime_type_by_ext;
 		}
@@ -324,6 +330,13 @@ else
 
 
 
+
+sub display_text
+{
+	# the text which shows a file name, a path or a URL: what is not UTF-8 in its bytes is shown as replacement characters
+	my ($bytes) = @_;
+	return utf8::is_utf8($bytes) ? $bytes : decode('UTF-8', $bytes);
+}
 
 sub pango_escape
 {
@@ -466,7 +479,7 @@ if($file_mode)
 if(defined $uri)
 {
 	$basename_row->intro_text("URL:");
-	$basename_row->label_markup(pango_bold($uri));
+	$basename_row->label_markup(pango_bold(display_text($uri)));
 }
 elsif($file_mode)
 {
@@ -478,17 +491,16 @@ elsif($file_mode)
 		$directory_row->intro_text("Directory:");
 		my ($dir) = keys %dirs;
 		my $full_dir = $dir;
-		# HOME is bytes, the path is decoded text
-		my $home = decode('UTF-8', $ENV{HOME});
-		$dir =~ s/^\Q$home\E\//~\//;
+		$dir =~ s/^\Q$ENV{HOME}\E\//~\//;
 		# it is opened as a file is: with the application chooser, in a window of its own
-		$directory_row->label_markup(link_markup($full_dir, $dir, "Open the directory with an application"));
-		connect_links($directory_row->label, sub { try_run_apps(1, [[undef, $MIMEOPEN_COMMAND]], $_[0]); });
+		$directory_row->label_markup(link_markup(display_text($full_dir), display_text($dir), "Open the directory with an application"));
+		# the address of the link is a text, which may not tell the bytes of the name: the directory itself is opened
+		connect_links($directory_row->label, sub { try_run_apps(1, [[undef, $MIMEOPEN_COMMAND]], $full_dir); });
 	}
 	$basename_row->intro_text(sprintf "File%s:", scalar(@Files) > 1 ? 's' : '');
-	my $label_markup = join "\n", map { (scalar(@Files) > 1 ? "• " : "") . pango_bold(basename($_)); } @Files;
+	my $label_markup = join "\n", map { (scalar(@Files) > 1 ? "• " : "") . pango_bold(display_text(basename($_))); } @Files;
 	$basename_row->label_markup($label_markup);
-	my $tooltip = join "\n", map { Glib::Markup::escape_text($_); } @Files;
+	my $tooltip = join "\n", map { Glib::Markup::escape_text(display_text($_)); } @Files;
 	$basename_row->label->set_tooltip_text($tooltip);
 }
 
@@ -1967,7 +1979,6 @@ sub file_uri
 {
 	# the file:// URI of a path: the bytes of the absolute path, escaped
 	my ($path) = @_;
-	utf8::encode($path) if utf8::is_utf8($path);
 	return 'file://' . join '/', map {uri_escape($_)} split m{/}, File::Spec->rel2abs($path), -1;
 }
 
@@ -2005,9 +2016,8 @@ sub try_run
 		my @args = grep { defined } @$filepaths;
 		if(defined $selected_app) {
 			# the library puts the path of the desktop file (%k) and the files into the texts of the desktop entry: paths
-			# are bytes, so all of these are to be bytes
+			# are bytes, so the texts are to be bytes as well
 			use_bytes_of_desktop_entry($selected_app);
-			utf8::encode($_) for grep {utf8::is_utf8($_)} @args;
 			
 			if(not @args)
 			{
@@ -2028,7 +2038,7 @@ sub try_run
 		if(defined $selected_app) {
 			$CHILD->{$pid}->{'appname'} = app_property($selected_app, 'Name');
 		} else {
-			$CHILD->{$pid}->{'appname'} = basename($exe);
+			$CHILD->{$pid}->{'appname'} = display_text(basename($exe));
 		}
 	}
 }
@@ -2100,6 +2110,8 @@ sub choose_custom_application
 	if($dlg->run() eq 'ok')
 	{
 		$exe = $dlg->get_filename();
+		# the bytes of the name, which the toolkit marks as UTF-8 text without looking at them
+		utf8::encode($exe) if defined $exe and utf8::is_utf8($exe);
 	}
 	$dlg->destroy();
 	return $exe;
