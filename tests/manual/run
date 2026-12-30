@@ -169,6 +169,18 @@ case_home-desktop-file()
 	cd "$box/files" && open_gui "$box/files/árvíz.txt"
 }
 
+test_case home-directory "a HOME which is not plain ASCII: the Directory line abbreviates it to ~"
+case_home-directory()
+{
+	sandbox 'józsef (otthon)'
+	app rec 'Recorder' '%f' 'text/plain;'
+	mkdir -p "$HOME/Dokumentumok"
+	echo hello > "$HOME/Dokumentumok/a.txt"
+	todo 'look at the top of the window, close'
+	expect 'the Directory line says ~/Dokumentumok'
+	cd "$HOME/Dokumentumok" && open_gui "$HOME/Dokumentumok/a.txt"
+}
+
 
 ## Run
 

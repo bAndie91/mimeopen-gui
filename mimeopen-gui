@@ -474,7 +474,9 @@ elsif($file_mode)
 		$directory_row->intro_text("Directory:");
 		my ($dir) = keys %dirs;
 		my $full_dir = $dir;
-		$dir =~ s/^$ENV{HOME}\//~\//;
+		# HOME is bytes, the path is decoded text
+		my $home = decode('UTF-8', $ENV{HOME});
+		$dir =~ s/^\Q$home\E\//~\//;
 		# it is opened as a file is: with the application chooser, in a window of its own
 		$directory_row->label_markup(link_markup($full_dir, $dir, "Open the directory with an application"));
 		connect_links($directory_row->label, sub { try_run_apps(1, [[undef, $MIMEOPEN_COMMAND]], $_[0]); });
