@@ -561,10 +561,13 @@ else
 			$button->set_state('normal') if $button->get('sensitive');
 			return FALSE;
 		});
+		# a long line is scrolled as the other rows of the header are, the checkbox stays in its place
+		my $rest = Gtk2::HBox->new(FALSE, 0);
+		$rest->pack_start($label, FALSE, FALSE, 0);
+		$rest->pack_start($toggle_area, TRUE, TRUE, 0);
 		my $line = Gtk2::HBox->new(FALSE, 0);
 		$line->pack_start($button, FALSE, FALSE, 0);
-		$line->pack_start($label, FALSE, FALSE, 0);
-		$line->pack_start($toggle_area, TRUE, TRUE, 0);
+		$line->pack_start(LabelRow::scrollable($rest), TRUE, TRUE, 0);
 		$mime_type_box->pack_start($line, FALSE, FALSE, 0);
 	}
 	$mime_type_row->set_content($mime_type_box);
@@ -3103,7 +3106,6 @@ sub new {
 	my $self = bless {
 		container => new Gtk2::HBox(),
 		intro => new Gtk2::Label(),
-		scroller => new Gtk2::ScrolledWindow(),
 		label => new Gtk2::Label(),
 	}, $class;
 	$self->init();
@@ -3116,15 +3118,24 @@ sub init {
 	$self->{label}->set_alignment(0, 0);
 	$self->{label}->set_selectable(TRUE);
 	$self->{container}->pack_start($self->{intro}, FALSE, TRUE, 0);
-	$self->{container}->pack_start($self->{scroller}, TRUE, TRUE, 0);
 	# the box is as wide as the label, not as the scroller is
 	my $box = $self->{box} = new Gtk2::HBox();
 	$box->pack_start($self->{label}, FALSE, FALSE, 0);
-	$self->{scroller}->add_with_viewport($box);
-	$self->{scroller}->set_policy('never', 'never');
-	$self->{scroller}->get_children->set_shadow_type('none');
-	$self->{scroller}->set_size_request(295, -1);
-	$self->{scroller}->get_children->signal_connect('scroll-event' => \&scroll_viewport);
+	$self->{scroller} = scrollable($box);
+	$self->{container}->pack_start($self->{scroller}, TRUE, TRUE, 0);
+}
+
+sub scrollable
+{
+	# a view of the widget which does not grow with it: what does not fit is scrolled sideways by the mouse wheel (no scrollbar)
+	my ($widget) = @_;
+	my $scroller = new Gtk2::ScrolledWindow();
+	$scroller->add_with_viewport($widget);
+	$scroller->set_policy('never', 'never');
+	$scroller->get_child->set_shadow_type('none');
+	$scroller->set_size_request(295, -1);
+	$scroller->get_child->signal_connect('scroll-event' => \&scroll_viewport);
+	return $scroller;
 }
 
 sub set_items
