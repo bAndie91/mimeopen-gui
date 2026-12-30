@@ -32,6 +32,10 @@ $LF = "\n";
 
 $MIMEOPEN_COMMAND = $0;
 $0 = "mimeopen-gui";
+# A forked child which ends by exit() (File::DesktopEntry does so when it cannot execute the program) is to run no destructor:
+# they work on the X connection which it shares with this process, and write the settings file.
+my $main_pid = $$;
+END { POSIX::_exit($?) if $$ != $main_pid }
 $main_window_title = "Select application to open with...";
 # the gutter of the rearranged rows which are not saved yet: width of its column and of its bar
 $gutter_width = 7;
@@ -2043,25 +2047,35 @@ sub try_run
 	}
 	elsif($pid == 0)
 	{
-		# no file: the application gets no argument for it
-		my @args = grep { defined } @$filepaths;
-		if(defined $selected_app) {
-			# the library puts the path of the desktop file (%k) and the files into the texts of the desktop entry: paths
-			# are bytes, so the texts are to be bytes as well
-			use_bytes_of_desktop_entry($selected_app);
-			
-			if(not @args)
-			{
-				# File::DesktopEntry would leave an empty argument for a %f or %u
-				my $exec = $selected_app->get('Exec');
-				(my $exec_without_files = $exec) =~ s/(?<!\S)%[fFuUdD](?!\S)\s*//g;
-				$selected_app->set('Exec', $exec_without_files) if $exec_without_files ne $exec;
+		# The child only starts the application, it never returns to the program. A die is to be caught here: GTK, in whose
+		# callback this runs, would catch it, and the child would go on as a second copy of the program.
+		eval {
+			# no file: the application gets no argument for it
+			my @args = grep { defined } @$filepaths;
+			if(defined $selected_app) {
+				# the library puts the path of the desktop file (%k) and the files into the texts of the desktop entry:
+				# paths are bytes, so the texts are to be bytes as well
+				use_bytes_of_desktop_entry($selected_app);
+
+				if(not @args)
+				{
+					# File::DesktopEntry would leave an empty argument for a %f or %u
+					my $exec = $selected_app->get('Exec');
+					(my $exec_without_files = $exec) =~ s/(?<!\S)%[fFuUdD](?!\S)\s*//g;
+					$selected_app->set('Exec', $exec_without_files) if $exec_without_files ne $exec;
+				}
+				$selected_app->exec(@args);
+			} else {
+				exec($exe, @exe_args, @args);
 			}
-			$selected_app->exec(@args);
-		} else {
-			exec($exe, @exe_args, @args);
+		};
+		if($@)
+		{
+			# the paths in the message are bytes, which are written as they are
+			binmode STDERR;
+			warn "$0: $@";
 		}
-		exit 127;
+		POSIX::_exit(127);
 	}
 	else
 	{

@@ -39,7 +39,7 @@ Graphical "Open with..." application chooser for Freedesktop compatible environm
 
 # Tests
 
-`tests/manual/run list` lists the manual test cases of file names, paths and texts which are not plain ASCII. `tests/manual/run <case>` (or `all`) runs one in a throwaway `HOME`, tells what to do and what is to be seen, and starts `mimeopen-gui` there; your own settings are not touched.
+`tests/manual/run list` lists the manual test cases: file names, paths and texts which are not plain ASCII, and applications which cannot be started. `tests/manual/run <case>` (or `all`) runs one in a throwaway `HOME`, tells what to do and what is to be seen, and starts `mimeopen-gui` there; your own settings are not touched.
 
 # Project issues, bugs, feature requests, ideas
 

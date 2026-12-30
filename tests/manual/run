@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Manual tests of how mimeopen-gui handles file names, paths and texts which are not plain ASCII.
+# Manual tests of how mimeopen-gui handles file names, paths and texts which are not plain ASCII, and applications
+# which cannot be started.
 #
 #   tests/manual/run list          the test cases
 #   tests/manual/run <case>...     run the cases one after the other
@@ -384,6 +385,26 @@ case_error-dialogs()
 	todo 'tick the first checkbox of "Recorder", press Save, close the dialog and the window'
 	expect 'the dialog tells the path of mimeapps.list as it is, with "józsef 100%d" in it'
 	open_gui --mime text/plain
+}
+
+test_case failed-launch "applications and commands which cannot be started"
+case_failed-launch()
+{
+	sandbox
+	app nowhere 'Nowhere' '%f' 'text/plain;' 'Path=/nonexistent'
+	app rec 'Recorder' '%f' 'text/plain;'
+	make_default text/plain nowhere
+	echo hello > "$box/files/a.txt"
+	todo 'Ctrl+click the row of "Recorder", so both rows are selected, press Enter, close the dialog'
+	expect '"rec" prints a.txt, once; one dialog says: Could not run Nowhere.' \
+		'then the program quits, with exit status 127, and stderr says: Could not change to dir: /nonexistent'
+	cd "$box/files" || return
+	open_gui a.txt
+	todo 'replace the text of the command line (below the list) with:   no-such-program' \
+		'press the "This window stays open" button, close the dialog, then the window'
+	expect 'the dialog says: Could not run no-such-program - mimeopen-gui custom command.   (error 1, signal 0)' \
+		'the window stays usable after it'
+	open_gui a.txt
 }
 
 
