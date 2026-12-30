@@ -233,7 +233,7 @@ if(scalar @Files > 1)
 	no warnings 'redefine';
 	
 	*File::DesktopEntry::_uris = sub {
-		return map { m#^\w+://# ? $_ : file_uri($_) } @_;
+		return map { is_url($_) ? $_ : file_uri($_) } @_;
 	};
 	
 	*File::DesktopEntry::_uri_to_path = sub { return uri_unescape($_[0]); };
@@ -1989,6 +1989,15 @@ sub takes_file_list
 	return 0 if not defined $exec;
 	$exec =~ s/%%//g;
 	return $exec =~ /(?<!\S)%[FUD](?!\S)/ ? 1 : 0;
+}
+
+sub is_url
+{
+	# whether an argument of an application is a URL, which it gets as it is: the one which this program was given, or one with
+	# an authority (scheme://...) which is no file
+	my ($arg) = @_;
+	return 1 if defined $uri and $arg eq $uri;
+	return ($arg =~ m{^[A-Za-z][A-Za-z0-9+.-]*://} and not -e $arg) ? 1 : 0;
 }
 
 sub file_uri

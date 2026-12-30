@@ -253,6 +253,18 @@ case_colon-name()
 	cd "$box/files" && open_gui 'notes:v2.txt' && open_gui 'Előadás:1.txt' 'notes:v2.txt'
 }
 
+test_case mailto "URLs without // (mailto:, magnet:), for an application which takes URIs"
+case_mailto()
+{
+	sandbox
+	app uris 'URI app' '%u' 'x-scheme-handler/mailto;x-scheme-handler/magnet;'
+	make_default x-scheme-handler/mailto uris
+	make_default x-scheme-handler/magnet uris
+	todo 'press Enter, in both windows which open one after the other'
+	expect '"uris" prints each URL as it was given (they are no files)'
+	open_gui 'mailto:józsef@example.org?subject=árvíz' && open_gui 'magnet:?xt=urn:btih:c12fe1&dn=árvíz'
+}
+
 
 ## Run
 
